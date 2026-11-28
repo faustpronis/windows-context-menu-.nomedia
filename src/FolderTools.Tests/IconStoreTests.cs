@@ -29,7 +29,7 @@ namespace FolderTools.Tests
 
                 string stored = IconStore.Import(baseDir, "abc123", source);
 
-                Assert.StartsWith(Path.Combine("icons", "abc123-"), stored);
+                Assert.StartsWith(Path.Combine(AppPaths.WorkDirectoryName, "icons", "abc123-"), stored);
                 Assert.EndsWith(".ico", stored);
                 Assert.True(File.Exists(Path.Combine(baseDir, stored)));
                 Assert.Equal(FakeIco(), File.ReadAllBytes(Path.Combine(baseDir, stored)));
@@ -52,7 +52,7 @@ namespace FolderTools.Tests
                 string stored = IconStore.Import(baseDir, "id1", source);
 
                 Assert.False(Path.IsPathRooted(stored));
-                Assert.StartsWith("icons", stored);
+                Assert.StartsWith(Path.Combine(AppPaths.WorkDirectoryName, "icons"), stored);
             }
             finally
             {
@@ -68,7 +68,7 @@ namespace FolderTools.Tests
             {
                 string source = Path.Combine(baseDir, "pick.ico");
                 File.WriteAllBytes(source, FakeIco());
-                string icons = Path.Combine(baseDir, "icons");
+                string icons = AppPaths.IconsDirectory(baseDir);
                 Assert.False(Directory.Exists(icons));
 
                 IconStore.Import(baseDir, "id1", source);
@@ -97,7 +97,7 @@ namespace FolderTools.Tests
 
                 Assert.NotEqual(previous, stored);
                 Assert.Equal(FakeIco(9), File.ReadAllBytes(Path.Combine(baseDir, stored)));
-                Assert.Equal(2, Directory.GetFiles(Path.Combine(baseDir, "icons")).Length);
+                Assert.Equal(2, Directory.GetFiles(AppPaths.IconsDirectory(baseDir)).Length);
             }
             finally
             {
@@ -153,7 +153,7 @@ namespace FolderTools.Tests
 
                 string stored = IconStore.Import(baseDir, @"a/b:c*d", source);
 
-                Assert.StartsWith(Path.Combine("icons", "a_b_c_d-"), stored);
+                Assert.StartsWith(Path.Combine(AppPaths.WorkDirectoryName, "icons", "a_b_c_d-"), stored);
                 Assert.EndsWith(".ico", stored);
             }
             finally

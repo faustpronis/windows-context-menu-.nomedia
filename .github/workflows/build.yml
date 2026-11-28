@@ -65,21 +65,22 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           $bin = "src/FolderTools.App/bin/Release/net48"
           Copy-Item "$bin/FolderTools.exe"        $stage
-          # Keep runtime dependencies out of the program folder; app.config enables
-          # CLR probing in this private subdirectory.
-          $dllStage = Join-Path $stage "FolderTools_dlls"
+          # Keep runtime dependencies and user data beneath one work directory.
+          $workStage = Join-Path $stage "FolderTools-wd"
+          New-Item -ItemType Directory -Force -Path $workStage | Out-Null
+          $dllStage = Join-Path $workStage "FolderTools_dlls"
           New-Item -ItemType Directory -Force -Path $dllStage | Out-Null
           Copy-Item "$bin/*.dll"                  $dllStage
           Copy-Item "$bin/FolderTools.exe.config" $stage
           Copy-Item "README.md"                   $stage
           [xml]$appConfig = Get-Content (Join-Path $stage "FolderTools.exe.config")
-          $probing = $appConfig.SelectSingleNode("/configuration/runtime/probing")
-          if (-not $probing -or $probing.GetAttribute("privatePath") -notmatch '(^|;)FolderTools_dlls($|;)') {
-            throw "FolderTools.exe.config must probe FolderTools_dlls"
+          $probing = $appConfig.SelectNodes("//*[local-name()='probing']") | Select-Object -First 1
+          if (-not $probing -or $probing.GetAttribute("privatePath") -notmatch '(^|;)FolderTools-wd[\\/]FolderTools_dlls($|;)') {
+            throw "FolderTools.exe.config must probe FolderTools-wd/FolderTools_dlls"
           }
           foreach ($requiredDll in @("FolderTools.Core.dll", "Renci.SshNet.dll", "System.Security.Cryptography.ProtectedData.dll")) {
             if (-not (Test-Path (Join-Path $dllStage $requiredDll))) {
-              throw "Required runtime dependency missing from FolderTools_dlls: $requiredDll"
+              throw "Required runtime dependency missing from FolderTools-wd/FolderTools_dlls: $requiredDll"
             }
           }
           if (Get-ChildItem $stage -Filter "*.dll") {

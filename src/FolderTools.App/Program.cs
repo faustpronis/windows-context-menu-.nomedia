@@ -14,6 +14,17 @@ namespace FolderTools.App
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
+            try
+            {
+                WorkDirectoryMigration.MigrateLegacyDirectories(AppDomain.CurrentDomain.BaseDirectory);
+            }
+            catch (Exception ex)
+            {
+                ShowError("Не удалось завершить перенос рабочих папок FolderTools в FolderTools-wd. " +
+                          "Перенос можно повторить после закрытия программы и проверки прав доступа.\n\n" + ex.Message);
+                return 2;
+            }
+
             ParsedCommand command = CommandLine.Parse(args);
             try
             {

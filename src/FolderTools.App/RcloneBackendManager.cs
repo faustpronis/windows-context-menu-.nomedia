@@ -53,8 +53,8 @@ namespace FolderTools.App
         // backends. Keep captured process output bounded without corrupting JSON silently.
         private const int MaxCaptureBytes = 32 * 1024 * 1024;
 
-        public static string RuntimeDirectory => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "remote-tools");
-        public static string ConfigDirectory => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "remote-config");
+        public static string RuntimeDirectory => Path.Combine(AppPaths.WorkDirectory(AppDomain.CurrentDomain.BaseDirectory), "remote-tools");
+        public static string ConfigDirectory => Path.Combine(AppPaths.WorkDirectory(AppDomain.CurrentDomain.BaseDirectory), "remote-config");
 
         public static string ExecutablePath(RemoteEngine engine)
         {

@@ -15,7 +15,8 @@ namespace FolderTools.App
     internal static class Bootstrap
     {
         private const string ProgramTypeName = "FolderTools.App.Program";
-        private const string DependencyDirectoryName = "FolderTools_dlls";
+        private static readonly string DependencyDirectoryName = Path.Combine("FolderTools-wd", "FolderTools_dlls");
+        private const string LegacyDependencyDirectoryName = "FolderTools_dlls";
         private static readonly object LogLock = new object();
         private static string? _logPath;
         private static bool _debug;
@@ -93,11 +94,13 @@ namespace FolderTools.App
                 return null;
             }
 
-            string candidate = Path.Combine(
-                AppDomain.CurrentDomain.BaseDirectory,
-                DependencyDirectoryName,
-                simpleName + ".dll");
-            return File.Exists(candidate) ? Assembly.LoadFrom(candidate) : null;
+            string baseDirectory = AppDomain.CurrentDomain.BaseDirectory;
+            foreach (string directoryName in new[] { DependencyDirectoryName, LegacyDependencyDirectoryName })
+            {
+                string candidate = Path.Combine(baseDirectory, directoryName, simpleName + ".dll");
+                if (File.Exists(candidate)) return Assembly.LoadFrom(candidate);
+            }
+            return null;
         }
 
         private static Exception Unwrap(Exception exception)
@@ -125,7 +128,8 @@ namespace FolderTools.App
                 "Config exists: " + File.Exists(Assembly.GetExecutingAssembly().Location + ".config"),
                 "Dependency directory exists: " + Directory.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, DependencyDirectoryName)),
                 "Root DLLs: " + ListFiles(AppDomain.CurrentDomain.BaseDirectory, "*.dll"),
-                "Dependency DLLs: " + ListFiles(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, DependencyDirectoryName), "*.dll")
+                "Dependency DLLs: " + ListFiles(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, DependencyDirectoryName), "*.dll"),
+                "Legacy dependency DLLs: " + ListFiles(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, LegacyDependencyDirectoryName), "*.dll")
             };
             AppendLog(string.Join(Environment.NewLine, lines) + Environment.NewLine);
         }

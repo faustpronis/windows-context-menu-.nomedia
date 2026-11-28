@@ -600,7 +600,7 @@ namespace FolderTools.App
                 Padding = new Padding(0, 12, 0, 0),
                 ForeColor = Color.FromArgb(80, 80, 80),
                 Text = "Все настройки хранятся в файле " + SettingsStore.FileName
-                     + " рядом с FolderTools.exe, иконки — в подпапке "
+                     + " рядом с FolderTools.exe, иконки — в FolderTools-wd\\"
                      + AppPaths.IconsFolderName + ".\r\n"
                      + "Пути внутри папки программы записываются относительными, поэтому "
                      + "папку можно целиком скопировать или перенести.\r\n"
@@ -1276,7 +1276,7 @@ namespace FolderTools.App
                 return;
             }
 
-            string full = AppPaths.Resolve(BaseDirectory, storedIconPath);
+            string full = AppPaths.ResolveIcon(BaseDirectory, storedIconPath);
             _iconPath.Text = storedIconPath;
 
             try

@@ -12,8 +12,15 @@ namespace FolderTools.Core
     /// </summary>
     public static class AppPaths
     {
+        public const string WorkDirectoryName = "FolderTools-wd";
+
         /// <summary>Subfolder that holds the icons copied out of the file system.</summary>
         public const string IconsFolderName = "icons";
+
+        public static string WorkDirectory(string baseDirectory)
+        {
+            return Path.Combine(baseDirectory, WorkDirectoryName);
+        }
 
         public static string SettingsPath(string baseDirectory)
         {
@@ -22,7 +29,7 @@ namespace FolderTools.Core
 
         public static string IconsDirectory(string baseDirectory)
         {
-            return Path.Combine(baseDirectory, IconsFolderName);
+            return Path.Combine(WorkDirectory(baseDirectory), IconsFolderName);
         }
 
         /// <summary>
@@ -44,6 +51,25 @@ namespace FolderTools.Core
             }
 
             return Path.Combine(baseDirectory, PathUtil.ToNative(value));
+        }
+
+        /// <summary>Resolves a stored icon path, including the legacy icons\ path form.</summary>
+        public static string ResolveIcon(string baseDirectory, string? storedPath)
+        {
+            if (string.IsNullOrWhiteSpace(storedPath)) return string.Empty;
+            string value = storedPath!.Trim().Trim('"');
+            if (IsRooted(value)) return value;
+
+            string nativeValue = PathUtil.ToNative(value);
+            string firstSegment = nativeValue.Split(Path.DirectorySeparatorChar)[0];
+            if (string.Equals(firstSegment, IconsFolderName, StringComparison.OrdinalIgnoreCase))
+            {
+                // Older settings stored icon paths as icons\<file> beside the exe.
+                // Resolve these legacy references into the new work directory.
+                return Path.Combine(WorkDirectory(baseDirectory), nativeValue);
+            }
+
+            return Path.Combine(baseDirectory, nativeValue);
         }
 
         /// <summary>

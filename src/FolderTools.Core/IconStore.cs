@@ -101,7 +101,7 @@ namespace FolderTools.Core
                 return false;
             }
 
-            string full = AppPaths.Resolve(baseDirectory, storedPath);
+            string full = AppPaths.ResolveIcon(baseDirectory, storedPath);
             string iconsDirectory = Path.GetFullPath(AppPaths.IconsDirectory(baseDirectory))
                 .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
                 + Path.DirectorySeparatorChar;

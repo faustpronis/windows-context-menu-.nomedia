@@ -107,7 +107,7 @@ namespace FolderTools.Tests
             string baseDir = NewFolder();
             try
             {
-                string icons = Path.Combine(baseDir, "icons");
+                string icons = AppPaths.IconsDirectory(baseDir);
                 Directory.CreateDirectory(icons);
                 string icon = Path.Combine(icons, "d1.ico");
                 File.WriteAllBytes(icon, new byte[] { 1, 2, 3 });

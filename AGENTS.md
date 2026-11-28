@@ -126,12 +126,17 @@ dotnet test src/FolderTools.Tests/FolderTools.Tests.csproj
 - SFTP transfer policy is explicit per operation (replace, skip, preserve existing),
   and skips/errors must be reported separately. The SFTP picker is not a cloud picker;
   do not imply that rclone/bclone transfer or remote browsing is implemented.
-- Иконки пунктов: `IconStore.Import` копирует `.ico` в `icons\` и возвращает путь
+- Иконки пунктов: `IconStore.Import` копирует `.ico` в `FolderTools-wd\icons\` и возвращает путь
   через `AppPaths.ToStored`, то есть относительный. В реестр абсолютный путь
   подставляет `DestinationMenuLayout.ResolveIconValue`; отсутствующий файл не
   роняет пункт — тот просто остаётся без своей иконки.
 - Пути собираются через `PathUtil` (`Combine`, `GetLeafName`, `ToNative`), а не через
   `Path.Combine`: тесты идут на Linux, где `\` — обычный символ имени файла.
+- Рабочие каталоги `icons`, `remote-tools`, `remote-config` и `FolderTools_dlls`
+  находятся под `FolderTools-wd`. Startup мигрирует старые корневые каталоги и
+  сохраняет конфликтующие копии в `FolderTools-wd\_migration-backup`; legacy icon
+  paths остаются читаемыми. CLR probing и bootstrap resolver сначала используют
+  `FolderTools-wd\FolderTools_dlls`, с fallback на прежний `FolderTools_dlls`.
 
 ## Меню «Создать» (ShellNew)
 

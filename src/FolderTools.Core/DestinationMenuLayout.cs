@@ -279,7 +279,7 @@ namespace FolderTools.Core
         {
             if (!string.IsNullOrWhiteSpace(storedIconPath))
             {
-                string resolved = AppPaths.Resolve(baseDirectory, storedIconPath);
+                string resolved = AppPaths.ResolveIcon(baseDirectory, storedIconPath);
                 if (File.Exists(resolved))
                 {
                     return "\"" + resolved + "\"";
