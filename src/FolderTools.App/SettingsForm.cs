@@ -328,7 +328,7 @@ namespace FolderTools.App
             _remoteEngine.SelectedIndexChanged += (s, e) => ChangeRemoteEngine();
             buttons.Controls.Add(_remoteEngine);
             buttons.Controls.Add(MakeButton("Установить / обновить", InstallRemoteEngine));
-            buttons.Controls.Add(MakeButton("Backend-ы…", ShowSupportedRemoteProviders));
+            buttons.Controls.Add(MakeButton("Облачные remote-ы…", ManageCloudRemotes));
             buttons.Controls.Add(MakeButton("Проверить настроенные", TestConfiguredRemoteBackends));
             _remoteEngineStatus.AutoSize = true;
             _remoteEngineStatus.Margin = new Padding(3, 7, 0, 0);
@@ -341,7 +341,9 @@ namespace FolderTools.App
                 Height = 82,
                 Text = "Здесь собраны отдельные SFTP-подключения получателей. Настройки пароля " +
                        "и удалённой папки открываются двойным щелчком или кнопкой «Изменить».\r\n" +
-                       "Для облачных служб выбранный движок: " + _working.RemoteEngine + ". Список backend-ов и тест настроенных подключений берутся из выбранного бинарника; конфиги раздельные и лежат рядом с программой. bclone — неофициальный форк; уникальные backend-ы могут быть недоступны после перехода на rclone.",
+                       "Облачные remote-ы добавляются, редактируются и проверяются кнопкой «Облачные remote-ы…». " +
+                       "Выбранный движок: " + _working.RemoteEngine + "; конфиги rclone и bclone раздельные. " +
+                       "bclone — неофициальный форк, его дополнительные backend-ы могут быть недоступны в rclone.",
                 ForeColor = Color.FromArgb(70, 70, 70)
             };
 
@@ -420,22 +422,18 @@ namespace FolderTools.App
             }
         }
 
-        private void ShowSupportedRemoteProviders()
+        private void ManageCloudRemotes()
         {
             string? password = AskRemoteConfigPassword();
             if (password == null) return;
             try
             {
-                IReadOnlyList<RemoteProviderInfo> providers = RcloneBackendManager.GetProviders(SelectedRemoteEngine, password);
-                string engineName = SelectedRemoteEngine == RemoteEngine.Rclone ? "rclone" : "bclone";
-                using (var form = new RemoteProviderCatalogForm(engineName, providers))
-                {
+                using (var form = new CloudRemoteManagerForm(SelectedRemoteEngine, password))
                     form.ShowDialog(this);
-                }
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "Не удалось получить список backend-ов:\r\n" + ex.Message,
+                MessageBox.Show(this, "Не удалось открыть управление облачными remote-ами:\r\n" + ex.Message,
                     "FolderTools — Remote", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }

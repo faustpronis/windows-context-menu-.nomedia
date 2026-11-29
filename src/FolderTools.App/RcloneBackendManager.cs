@@ -46,6 +46,55 @@ namespace FolderTools.App
         public string Message { get; }
     }
 
+    internal sealed class RemoteConfigExample
+    {
+        public RemoteConfigExample(string value, string help)
+        {
+            Value = value;
+            Help = help;
+        }
+        public string Value { get; }
+        public string Help { get; }
+    }
+
+    internal sealed class RemoteConfigOption
+    {
+        public RemoteConfigOption(string name, string help, string type, string defaultValue,
+            bool required, bool isPassword, bool exclusive, IReadOnlyList<RemoteConfigExample> examples)
+        {
+            Name = name;
+            Help = help;
+            Type = type;
+            DefaultValue = defaultValue;
+            Required = required;
+            IsPassword = isPassword;
+            Exclusive = exclusive;
+            Examples = examples;
+        }
+        public string Name { get; }
+        public string Help { get; }
+        public string Type { get; }
+        public string DefaultValue { get; }
+        public bool Required { get; }
+        public bool IsPassword { get; }
+        public bool Exclusive { get; }
+        public IReadOnlyList<RemoteConfigExample> Examples { get; }
+    }
+
+    internal sealed class RemoteConfigStep
+    {
+        public RemoteConfigStep(string state, RemoteConfigOption? option, string error)
+        {
+            State = state;
+            Option = option;
+            Error = error;
+        }
+        public string State { get; }
+        public RemoteConfigOption? Option { get; }
+        public string Error { get; }
+        public bool IsComplete => State.Length == 0;
+    }
+
     /// <summary>Manages the optional external rclone/bclone executable and its private config.</summary>
     internal static class RcloneBackendManager
     {
@@ -220,6 +269,144 @@ namespace FolderTools.App
                 .Select(provider => new RemoteProviderInfo(provider.Name, provider.Description))
                 .OrderBy(provider => provider.Name, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
+        }
+
+        public static IReadOnlyList<string> GetConfiguredRemoteNames(RemoteEngine engine, string? configPassword = null)
+        {
+            ProcessResult result = Run(engine, new[] { "listremotes" }, configPassword, true);
+            if (result.ExitCode != 0)
+                throw new InvalidOperationException(FirstLine(result.Error.Length == 0 ? result.Output : result.Error));
+            return result.Output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(remote => remote.Trim().TrimEnd(':'))
+                .Where(remote => remote.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(remote => remote, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+
+        public static RemoteConfigStep BeginCreateRemote(RemoteEngine engine, string name, string provider,
+            string? configPassword = null)
+        {
+            return RunConfigStep(engine,
+                new[] { "config", "create", name, provider, "--all", "--non-interactive" }, configPassword);
+        }
+
+        public static RemoteConfigStep BeginUpdateRemote(RemoteEngine engine, string name,
+            string? configPassword = null)
+        {
+            return RunConfigStep(engine,
+                new[] { "config", "update", name, "--all", "--non-interactive" }, configPassword);
+        }
+
+        public static RemoteConfigStep ContinueRemoteConfig(RemoteEngine engine, string name, string state,
+            string result, string? configPassword = null)
+        {
+            return RunConfigStep(engine,
+                new[] { "config", "update", name, "--continue", "--state", state, "--result", result,
+                    "--non-interactive" }, configPassword);
+        }
+
+        public static void DeleteRemote(RemoteEngine engine, string name, string? configPassword = null)
+        {
+            ProcessResult result = Run(engine, new[] { "config", "delete", name }, configPassword, true);
+            if (result.ExitCode != 0)
+                throw new InvalidOperationException(FirstLine(result.Error.Length == 0 ? result.Output : result.Error));
+        }
+
+        public static RemoteTestResult TestRemote(RemoteEngine engine, string name, string? configPassword = null)
+        {
+            ProcessResult result = Run(engine, new[] { "lsd", name + ":", "--max-depth", "1" }, configPassword, true);
+            return new RemoteTestResult(name, result.ExitCode == 0,
+                result.ExitCode == 0 ? "Подключение и просмотр каталогов прошли."
+                    : FirstLine(result.Error.Length == 0 ? result.Output : result.Error));
+        }
+
+        public static byte[]? CaptureConfig(RemoteEngine engine)
+        {
+            string path = ConfigPath(engine);
+            return File.Exists(path) ? File.ReadAllBytes(path) : null;
+        }
+
+        public static void RestoreConfig(RemoteEngine engine, byte[]? contents)
+        {
+            string path = ConfigPath(engine);
+            if (contents == null)
+            {
+                TryDelete(path);
+                return;
+            }
+            Directory.CreateDirectory(ConfigDirectory);
+            File.WriteAllBytes(path, contents);
+        }
+
+        private static RemoteConfigStep RunConfigStep(RemoteEngine engine, IEnumerable<string> arguments,
+            string? configPassword)
+        {
+            ProcessResult result = Run(engine, arguments, configPassword, true);
+            if (result.ExitCode != 0)
+                throw new InvalidOperationException(FirstLine(result.Error.Length == 0 ? result.Output : result.Error));
+            if (string.IsNullOrWhiteSpace(result.Output))
+                return new RemoteConfigStep(string.Empty, null, string.Empty);
+
+            try
+            {
+                var serializer = new JavaScriptSerializer { MaxJsonLength = MaxCaptureBytes };
+                var data = serializer.DeserializeObject(result.Output) as IDictionary<string, object>;
+                if (data == null)
+                    throw new InvalidDataException("Движок вернул неожиданный ответ настройки remote.");
+                string state = ReadJsonString(data, "State");
+                string error = ReadJsonString(data, "Error");
+                object? optionValue;
+                if (!data.TryGetValue("Option", out optionValue) || !(optionValue is IDictionary<string, object> option))
+                {
+                    if (state.Length != 0)
+                        throw new InvalidDataException("Движок вернул состояние настройки без описания следующего вопроса.");
+                    if (!string.IsNullOrWhiteSpace(error)) throw new InvalidOperationException(error);
+                    return new RemoteConfigStep(string.Empty, null, error);
+                }
+
+                string name = ReadJsonString(option, "Name");
+                string help = ReadJsonString(option, "Help");
+                string type = ReadJsonString(option, "Type");
+                string defaultValue = string.Empty;
+                object? defaultObject;
+                if (option.TryGetValue("Default", out defaultObject) && defaultObject != null)
+                    defaultValue = Convert.ToString(defaultObject, System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+                var examples = new List<RemoteConfigExample>();
+                object? examplesObject;
+                if (option.TryGetValue("Examples", out examplesObject) && examplesObject is IEnumerable exampleItems)
+                {
+                    foreach (object? exampleItem in exampleItems)
+                    {
+                        if (!(exampleItem is IDictionary<string, object> example)) continue;
+                        examples.Add(new RemoteConfigExample(ReadJsonString(example, "Value"), ReadJsonString(example, "Help")));
+                    }
+                }
+
+                var configOption = new RemoteConfigOption(name, help, type, defaultValue,
+                    ReadJsonBool(option, "Required"), ReadJsonBool(option, "IsPassword"),
+                    ReadJsonBool(option, "Exclusive"), examples);
+                return new RemoteConfigStep(state, configOption, error);
+            }
+            catch (InvalidDataException) { throw; }
+            catch (Exception ex)
+            {
+                throw new InvalidDataException("Не удалось разобрать вопрос настройки remote: " + ex.Message, ex);
+            }
+        }
+
+        private static string ReadJsonString(IDictionary<string, object> value, string key)
+        {
+            object? item;
+            return value.TryGetValue(key, out item) && item != null
+                ? Convert.ToString(item, System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty
+                : string.Empty;
+        }
+
+        private static bool ReadJsonBool(IDictionary<string, object> value, string key)
+        {
+            object? item;
+            return value.TryGetValue(key, out item) && item != null && Convert.ToBoolean(item, System.Globalization.CultureInfo.InvariantCulture);
         }
 
         public static IReadOnlyList<RemoteTestResult> TestConfiguredRemotes(RemoteEngine engine, string? configPassword = null)
