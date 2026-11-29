@@ -8,6 +8,7 @@ using System.Linq;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
 namespace FolderTools.App
@@ -25,12 +26,39 @@ namespace FolderTools.App
     internal static class GitHubUpdateService
     {
         private const string ApiUrl = "https://api.github.com/repos/faustpronis/windows-context-menu-.nomedia/releases/latest";
+        private const string RepositoryPath = "/faustpronis/windows-context-menu-.nomedia";
+        private const string LatestReleasePageUrl = "https://github.com/faustpronis/windows-context-menu-.nomedia/releases/latest";
         private const long MaximumArchiveSize = 200L * 1024L * 1024L;
         private const long MaximumExtractedSize = 250L * 1024L * 1024L;
 
         public static GitHubReleaseInfo GetLatestRelease()
         {
-            string json = ReadUrl(new Uri(ApiUrl), "application/vnd.github+json");
+            string json;
+            try
+            {
+                json = ReadUrl(new Uri(ApiUrl), "application/vnd.github+json");
+            }
+            catch (WebException ex)
+            {
+                HttpWebResponse? response = ex.Response as HttpWebResponse;
+                string error = DescribeWebException(ex);
+                if (response == null
+                    || ((int)response.StatusCode != 403 && (int)response.StatusCode != 429))
+                    throw new InvalidOperationException(error, ex);
+
+                try
+                {
+                    return GetLatestReleaseFromWebPage();
+                }
+                catch (Exception fallbackException)
+                {
+                    throw new InvalidOperationException(
+                        error + " Резервная проверка через страницу GitHub Releases тоже не удалась: "
+                        + fallbackException.Message,
+                        fallbackException);
+                }
+            }
+
             var serializer = new JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024 };
             object? parsed = serializer.DeserializeObject(json);
             var release = parsed as IDictionary<string, object>;
@@ -86,6 +114,87 @@ namespace FolderTools.App
             throw new InvalidDataException("Для релиза " + tag + " не найден архив " + expectedAsset + ".");
         }
 
+        private static GitHubReleaseInfo GetLatestReleaseFromWebPage()
+        {
+            string tag;
+            var latestRequest = (HttpWebRequest)WebRequest.Create(new Uri(LatestReleasePageUrl));
+            latestRequest.Method = "GET";
+            latestRequest.UserAgent = "FolderTools-Updater/1.0";
+            latestRequest.Accept = "text/html";
+            latestRequest.Timeout = 20000;
+            using (var response = (HttpWebResponse)latestRequest.GetResponse())
+            {
+                Uri finalUri = response.ResponseUri;
+                string tagPrefix = RepositoryPath + "/releases/tag/";
+                if (finalUri.Scheme != Uri.UriSchemeHttps
+                    || !string.Equals(finalUri.Host, "github.com", StringComparison.OrdinalIgnoreCase)
+                    || !finalUri.AbsolutePath.StartsWith(tagPrefix, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Страница GitHub не перенаправила на ожидаемый тег релиза.");
+
+                string escapedTag = finalUri.AbsolutePath.Substring(tagPrefix.Length);
+                if (escapedTag.Length == 0 || escapedTag.Contains("/"))
+                    throw new InvalidDataException("GitHub вернул неподдерживаемый адрес страницы релиза.");
+                tag = Uri.UnescapeDataString(escapedTag);
+            }
+
+            string versionText = tag.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? tag.Substring(1) : tag;
+            Version version;
+            if (!Version.TryParse(versionText, out version!))
+                throw new InvalidDataException("Тег релиза имеет неподдерживаемый номер версии: " + tag);
+
+            string expectedAsset = "FolderTools-" + version + ".zip";
+            string expectedAssetPath = RepositoryPath + "/releases/download/"
+                + Uri.EscapeDataString(tag) + "/" + Uri.EscapeDataString(expectedAsset);
+            string assetsUrl = "https://github.com" + RepositoryPath + "/releases/expanded_assets/"
+                + Uri.EscapeDataString(tag);
+            string html = ReadUrl(new Uri(assetsUrl), "text/html");
+            var regexOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+            Match assetLink = Regex.Match(html,
+                @"<a\b[^>]*href=""" + Regex.Escape(expectedAssetPath) + @"""[^>]*>", regexOptions);
+            if (!assetLink.Success)
+                throw new InvalidDataException("На странице релиза не найден ожидаемый архив " + expectedAsset + ".");
+
+            Match digestMatch = Regex.Match(html,
+                @"<clipboard-copy\b(?=[^>]*aria-label=""Copy to clipboard digest for "
+                + Regex.Escape(expectedAsset)
+                + @""")(?=[^>]*value=""(?<digest>sha256:[0-9a-fA-F]{64})"")[^>]*>",
+                regexOptions);
+            string digest = digestMatch.Success ? digestMatch.Groups["digest"].Value : string.Empty;
+            if (!IsValidSha256Digest(digest))
+                throw new InvalidDataException("Страница GitHub не содержит корректную SHA-256 контрольную сумму архива.");
+
+            return new GitHubReleaseInfo
+            {
+                Version = version,
+                Tag = tag,
+                DownloadUrl = "https://github.com" + expectedAssetPath,
+                Digest = digest,
+                Size = 0L
+            };
+        }
+
+        private static string DescribeWebException(WebException exception)
+        {
+            var response = exception.Response as HttpWebResponse;
+            if (response == null) return "Не удалось обратиться к GitHub: " + exception.Message;
+
+            string body = string.Empty;
+            try
+            {
+                using (Stream stream = response.GetResponseStream())
+                using (var reader = new StreamReader(stream, Encoding.UTF8))
+                    body = reader.ReadToEnd();
+            }
+            catch (Exception) { }
+
+            if (body.Length > 700) body = body.Substring(0, 700);
+            string retryAfter = response.Headers["Retry-After"];
+            string detail = "GitHub API вернул HTTP " + (int)response.StatusCode + " (" + response.StatusDescription + ").";
+            if (!string.IsNullOrWhiteSpace(body)) detail += " " + body;
+            if (!string.IsNullOrWhiteSpace(retryAfter)) detail += " Повторите не ранее чем через " + retryAfter + " секунд.";
+            return detail;
+        }
+
         private static bool IsValidSha256Digest(string digest)
         {
             if (digest == null || digest.Length != 71
@@ -132,7 +241,8 @@ namespace FolderTools.App
             request.Method = "GET";
             request.UserAgent = "FolderTools-Updater/1.0";
             request.Accept = accept;
-            request.Headers["X-GitHub-Api-Version"] = "2026-03-10";
+            if (string.Equals(uri.Host, "api.github.com", StringComparison.OrdinalIgnoreCase))
+                request.Headers["X-GitHub-Api-Version"] = "2026-03-10";
             request.Timeout = 20000;
             request.ReadWriteTimeout = 30000;
             using (var response = (HttpWebResponse)request.GetResponse())
@@ -161,13 +271,13 @@ namespace FolderTools.App
                 while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
                 {
                     total += read;
-                    if (total > MaximumArchiveSize || total > release.Size)
+                    if (total > MaximumArchiveSize || (release.Size > 0 && total > release.Size))
                         throw new InvalidDataException("Скачанный архив больше заявленного размера.");
                     output.Write(buffer, 0, read);
                     sha.TransformBlock(buffer, 0, read, buffer, 0);
                 }
                 sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
-                if (total != release.Size)
+                if (release.Size > 0 && total != release.Size)
                     throw new InvalidDataException("Размер скачанного архива не совпал с размером релизного файла.");
                 string actual = "sha256:" + BitConverter.ToString(sha.Hash!).Replace("-", string.Empty).ToLowerInvariant();
                 if (!string.Equals(actual, release.Digest, StringComparison.OrdinalIgnoreCase))
