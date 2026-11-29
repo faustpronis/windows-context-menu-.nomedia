@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using FolderTools.Core;
 using Microsoft.Win32;
@@ -14,6 +15,9 @@ namespace FolderTools.App
     internal static class ContextMenuInstaller
     {
         private const string ConfigKey = @"Software\FolderTools";
+        private const string InstalledExeValue = "InstalledExe";
+        private const string InstalledVersionValue = "InstalledVersion";
+        private const string MenuEnabledValue = "MenuEnabled";
 
         private static string ExecutablePath
         {
@@ -52,12 +56,72 @@ namespace FolderTools.App
                 Write(entry);
             }
 
+            RefreshMenu();
             using (RegistryKey config = Registry.CurrentUser.CreateSubKey(ConfigKey))
             {
-                config.SetValue("InstalledExe", exe);
+                config.SetValue(InstalledExeValue, exe);
+                config.SetValue(InstalledVersionValue, ProductInfo.Version);
+                config.SetValue(MenuEnabledValue, 1, RegistryValueKind.DWord);
+            }
+        }
+
+        /// <summary>Re-registers Explorer verbs when the app version or installation path changed.</summary>
+        public static void EnsureInstalled()
+        {
+            using (RegistryKey? config = Registry.CurrentUser.OpenSubKey(ConfigKey))
+            {
+                if (config != null)
+                {
+                    object? enabled = config.GetValue(MenuEnabledValue);
+                    if (enabled is int flag && flag == 0) return;
+
+                    string? installedPath = config.GetValue(InstalledExeValue) as string;
+                    string? installedVersion = config.GetValue(InstalledVersionValue) as string;
+                    if (PathsEqual(installedPath, ExecutablePath)
+                        && string.Equals(installedVersion, ProductInfo.Version, StringComparison.OrdinalIgnoreCase)
+                        && IsMenuRegistered())
+                        return;
+                }
             }
 
-            RefreshMenu();
+            Install();
+        }
+
+        private static bool PathsEqual(string? left, string? right)
+        {
+            if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right)) return false;
+            try
+            {
+                return string.Equals(Path.GetFullPath(left), Path.GetFullPath(right), StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception)
+            {
+                return string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        private static bool IsMenuRegistered()
+        {
+            var expected = new List<RegistryEntry>();
+            expected.AddRange(MenuLayout.Build(ExecutablePath));
+            expected.AddRange(MenuLayout.BuildShellNew(ExecutablePath));
+            expected.AddRange(DestinationMenuLayout.Build(
+                ExecutablePath,
+                LoadSettings(),
+                AppDomain.CurrentDomain.BaseDirectory));
+
+            foreach (RegistryEntry entry in expected)
+            {
+                using (RegistryKey? key = Registry.CurrentUser.OpenSubKey(entry.KeyPath))
+                {
+                    if (key == null) return false;
+                    object? value = key.GetValue(entry.Name ?? string.Empty);
+                    if (!string.Equals(Convert.ToString(value), entry.Value, StringComparison.Ordinal))
+                        return false;
+                }
+            }
+
+            return true;
         }
 
         internal static string[] CleanupLegacyRootDlls()
@@ -141,6 +205,11 @@ namespace FolderTools.App
                 MenuLayout.ClassesRoot + "\\" + MenuLayout.VerbStore, false);
 
             ClearStores();
+
+            using (RegistryKey config = Registry.CurrentUser.CreateSubKey(ConfigKey))
+            {
+                config.SetValue(MenuEnabledValue, 0, RegistryValueKind.DWord);
+            }
         }
 
         /// <summary>

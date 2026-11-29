@@ -28,6 +28,13 @@ namespace FolderTools.App
             ParsedCommand command = CommandLine.Parse(args);
             try
             {
+                if (command.Kind != CommandKind.Install
+                    && command.Kind != CommandKind.Uninstall
+                    && command.Kind != CommandKind.Version
+                    && command.Kind != CommandKind.Help)
+                {
+                    ContextMenuInstaller.EnsureInstalled();
+                }
                 return Run(command);
             }
             catch (Exception ex)

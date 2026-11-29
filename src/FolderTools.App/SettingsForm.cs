@@ -36,6 +36,9 @@ namespace FolderTools.App
         private string? _pendingMasterPassword;
         private readonly HashSet<string> _stagedCredentialIds = new HashSet<string>(StringComparer.Ordinal);
         private readonly Label _hint = new Label();
+        private Button? _updateNowButton;
+        private Label? _updateStatusLabel;
+        private GitHubReleaseInfo? _availableRelease;
         private bool _loading;
 
         public SettingsForm()
@@ -543,9 +546,9 @@ namespace FolderTools.App
             {
                 Dock = DockStyle.Top,
                 ColumnCount = 2,
-                RowCount = 4,
+                RowCount = 5,
                 AutoSize = true,
-                Height = 190
+                Height = 245
             };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 160));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -592,6 +595,28 @@ namespace FolderTools.App
             credentialButtons.Controls.Add(MakeButton("Забыть на этом компьютере", ForgetLocalCredentials));
             layout.Controls.Add(credentialButtons, 1, 3);
 
+            layout.Controls.Add(new Label { Text = "Обновления:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 4);
+            var updateRow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                WrapContents = true,
+                Padding = new Padding(0, 2, 0, 2)
+            };
+            updateRow.Controls.Add(MakeButton("Проверить обновление", CheckForUpdate));
+            _updateNowButton = MakeButton("Обновить", ApplyAvailableUpdate);
+            _updateNowButton.Enabled = false;
+            updateRow.Controls.Add(_updateNowButton);
+            _updateStatusLabel = new Label
+            {
+                AutoSize = true,
+                Text = "Текущая версия: " + ProductInfo.Version,
+                Margin = new Padding(4, 7, 0, 0),
+                ForeColor = Color.FromArgb(70, 70, 70)
+            };
+            updateRow.Controls.Add(_updateStatusLabel);
+            layout.Controls.Add(updateRow, 1, 4);
+
             var note = new Label
             {
                 Dock = DockStyle.Top,
@@ -615,6 +640,94 @@ namespace FolderTools.App
             page.Controls.Add(layout);
             page.Controls.Add(note);
             return page;
+        }
+
+        private void CheckForUpdate()
+        {
+            if (_updateNowButton == null || _updateStatusLabel == null) return;
+            _updateNowButton.Enabled = false;
+            _availableRelease = null;
+            _updateStatusLabel.Text = "Проверяю GitHub Releases…";
+            UseWaitCursor = true;
+            try
+            {
+                GitHubReleaseInfo release = GitHubUpdateService.GetLatestRelease();
+                Version current;
+                if (!Version.TryParse(ProductInfo.Version, out current!))
+                    throw new InvalidOperationException("Не удалось определить текущую версию FolderTools.");
+
+                bool updateAvailable = release.Version > current;
+                _availableRelease = updateAvailable ? release : null;
+                _updateNowButton.Enabled = updateAvailable;
+                _updateStatusLabel.Text = "Установлена " + ProductInfo.Version + "; на GitHub " + release.Version + ".";
+                MessageBox.Show(this,
+                    updateAvailable
+                        ? "Доступна новая версия FolderTools " + release.Version + ". Нажмите «Обновить», чтобы установить её."
+                        : "Установлена последняя опубликованная версия FolderTools " + ProductInfo.Version + ".",
+                    "Проверка обновлений", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                _updateStatusLabel.Text = "Не удалось проверить GitHub Releases.";
+                MessageBox.Show(this, "Не удалось проверить обновление:\r\n" + ex.Message,
+                    "FolderTools — обновление", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally
+            {
+                UseWaitCursor = false;
+            }
+        }
+
+        private void ApplyAvailableUpdate()
+        {
+            GitHubReleaseInfo? release = _availableRelease;
+            if (release == null) return;
+
+            string executableDirectory = Path.GetDirectoryName(ProductInfo.ExecutablePath)
+                ?? AppDomain.CurrentDomain.BaseDirectory;
+            string writeProbe = Path.Combine(executableDirectory, ".foldertools-update-write-test-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                using (new FileStream(writeProbe, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+                File.Delete(writeProbe);
+            }
+            catch (Exception ex)
+            {
+                try { if (File.Exists(writeProbe)) File.Delete(writeProbe); }
+                catch (Exception) { }
+                MessageBox.Show(this,
+                    "У приложения нет прав на запись в папку установки, поэтому обновление не запущено. " +
+                    "Переместите FolderTools в доступную для записи папку и повторите попытку.\r\n\r\n" + ex.Message,
+                    "FolderTools — обновление", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (MessageBox.Show(this,
+                    "Скачать и установить FolderTools " + release.Version + "? Программа закроется и запустится снова. " +
+                    "Сохранённые настройки, иконки, remote-конфиги и загруженные remote-инструменты останутся на месте. " +
+                    "Если вы изменяли настройки в этом окне, сначала нажмите «Сохранить»: незаписанные изменения не попадут в файл.",
+                    "Обновление FolderTools", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+
+            try
+            {
+                UseWaitCursor = true;
+                GitHubUpdateService.DownloadAndSchedule(release);
+                MessageBox.Show(this,
+                    "Обновление подготовлено. FolderTools сейчас закроется; после замены файлов программа запустится снова и обновит меню Explorer.",
+                    "FolderTools — обновление", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Close();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this,
+                    "Не удалось подготовить обновление. Текущая версия не была заменена.\r\n\r\n" + ex.Message,
+                    "FolderTools — обновление", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                UseWaitCursor = false;
+            }
         }
 
         private void InstallOrUpdateMenu()
