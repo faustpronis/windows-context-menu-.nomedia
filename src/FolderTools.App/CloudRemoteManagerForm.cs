@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
-using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -75,6 +74,7 @@ namespace FolderTools.App
             _test.Height = 28;
             _test.Click += (s, e) => TestRemote();
             buttons.Controls.Add(_test);
+            buttons.Controls.Add(MakeButton("Проверить все", TestAllRemotes));
             buttons.Controls.Add(MakeButton("Обновить список", LoadRemotes));
             buttons.Controls.Add(MakeButton("Закрыть", Close));
             layout.Controls.Add(buttons, 0, 2);
@@ -90,7 +90,6 @@ namespace FolderTools.App
         }
 
         private string EngineDisplayName => _engine == RemoteEngine.Rclone ? "rclone" : "bclone";
-
         private string? SelectedRemote => _remotes.SelectedItem as string;
 
         private void UpdateButtons()
@@ -118,7 +117,7 @@ namespace FolderTools.App
                 }
                 _status.Text = _remotes.Items.Count == 0
                     ? "В конфиге пока нет облачных remote-ов. Нажмите «Добавить…» и выберите backend."
-                    : "Выберите remote для изменения, удаления или проверки. Двойной щелчок открывает настройку.";
+                    : "Выберите подключение для изменения, удаления или проверки. Двойной щелчок открывает редактор.";
             }
             catch (Exception ex)
             {
@@ -135,28 +134,14 @@ namespace FolderTools.App
                 using (var catalog = new RemoteProviderCatalogForm(EngineDisplayName, providers))
                 {
                     if (catalog.ShowDialog(this) != DialogResult.OK || catalog.SelectedProvider == null) return;
-                    using (var nameForm = new RemoteConfigNameForm(catalog.SelectedProvider.Name))
+                    RemoteProviderInfo provider = catalog.SelectedProvider;
+                    IReadOnlyList<string> names = RcloneBackendManager.GetConfiguredRemoteNames(_engine, _configPassword);
+                    using (var editor = new RemoteConfigEditorForm(EngineDisplayName, provider, provider.Name,
+                               null, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), names,
+                               TestEditorValues, SaveEditorValues))
                     {
-                        if (nameForm.ShowDialog(this) != DialogResult.OK) return;
-                        string name = nameForm.RemoteName;
-                        if (!RemoteNameIsValid(name))
-                        {
-                            MessageBox.Show(this,
-                                "Имя должно быть непустым и не содержать :, /, \\, [ или ].",
-                                "Облачный remote", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                            return;
-                        }
-                        if (RcloneBackendManager.GetConfiguredRemoteNames(_engine, _configPassword)
-                            .Any(existing => string.Equals(existing, name, StringComparison.OrdinalIgnoreCase)))
-                        {
-                            MessageBox.Show(this, "Remote с таким именем уже есть. Выберите другое имя или измените существующее подключение.",
-                                "Облачный remote", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                            return;
-                        }
-
-                        bool completed = RemoteConfigWizard.Run(this, _engine, _configPassword,
-                            name, catalog.SelectedProvider.Name, isNew: true);
-                        if (completed) LoadRemotes();
+                        editor.ShowDialog(this);
+                        if (editor.WasSaved) LoadRemotesAndSelect(editor.RemoteName);
                     }
                 }
             }
@@ -167,18 +152,75 @@ namespace FolderTools.App
             }
         }
 
-        private static bool RemoteNameIsValid(string name)
-        {
-            if (string.IsNullOrWhiteSpace(name) || name.Length > 128) return false;
-            return name.IndexOfAny(new[] { ':', '/', '\\', '[', ']', '\r', '\n', '\0' }) < 0;
-        }
-
         private void EditRemote()
         {
             string? name = SelectedRemote;
             if (name == null) return;
-            bool completed = RemoteConfigWizard.Run(this, _engine, _configPassword, name, null, isNew: false);
-            if (completed) LoadRemotes();
+            try
+            {
+                string providerName = RcloneBackendManager.ReadRemoteProviderType(_engine, name, _configPassword);
+                IReadOnlyList<RemoteProviderInfo> providers = RcloneBackendManager.GetProviders(_engine, _configPassword);
+                RemoteProviderInfo provider = providers.FirstOrDefault(item =>
+                    string.Equals(item.Name, providerName, StringComparison.OrdinalIgnoreCase))
+                    ?? throw new InvalidOperationException("Backend «" + providerName + "» больше не найден в каталоге движка.");
+                IReadOnlyDictionary<string, string> currentValues = RcloneBackendManager.ReadRemoteConfigValues(_engine, name, _configPassword);
+                IReadOnlyList<string> names = RcloneBackendManager.GetConfiguredRemoteNames(_engine, _configPassword);
+                using (var editor = new RemoteConfigEditorForm(EngineDisplayName, provider, name,
+                           name, currentValues, names, TestEditorValues, SaveEditorValues))
+                {
+                    editor.ShowDialog(this);
+                    if (editor.WasSaved) LoadRemotesAndSelect(editor.RemoteName);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Не удалось открыть подключение для изменения:\r\n" + ex.Message,
+                    "FolderTools — " + EngineDisplayName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private RemoteTestResult TestEditorValues(string name, string? originalName, string provider,
+            IReadOnlyDictionary<string, string> values)
+        {
+            string temporaryConfig = RcloneBackendManager.CreateTemporaryConfig(_engine);
+            try
+            {
+                bool update = originalName != null && string.Equals(name, originalName, StringComparison.OrdinalIgnoreCase);
+                RcloneBackendManager.ApplyRemoteConfigValues(_engine, name, provider, !update, values,
+                    _configPassword, temporaryConfig);
+                return RcloneBackendManager.TestRemoteOnConfig(_engine, name, _configPassword, temporaryConfig);
+            }
+            finally { RcloneBackendManager.CleanupTemporaryConfig(temporaryConfig); }
+        }
+
+        private RemoteTestResult SaveEditorValues(string name, string? originalName, string provider,
+            IReadOnlyDictionary<string, string> values)
+        {
+            byte[]? previousConfig = RcloneBackendManager.CaptureConfig(_engine);
+            try
+            {
+                bool update = originalName != null && string.Equals(name, originalName, StringComparison.OrdinalIgnoreCase);
+                RcloneBackendManager.ApplyRemoteConfigValues(_engine, name, provider, !update, values, _configPassword);
+                if (originalName != null && !update)
+                    RcloneBackendManager.DeleteRemote(_engine, originalName, _configPassword);
+                return RcloneBackendManager.TestRemote(_engine, name, _configPassword);
+            }
+            catch
+            {
+                RcloneBackendManager.RestoreConfig(_engine, previousConfig);
+                throw;
+            }
+            finally
+            {
+                if (previousConfig != null) Array.Clear(previousConfig, 0, previousConfig.Length);
+            }
+        }
+
+        private void LoadRemotesAndSelect(string name)
+        {
+            LoadRemotes();
+            int index = _remotes.Items.IndexOf(name);
+            if (index >= 0) _remotes.SelectedIndex = index;
         }
 
         private void RemoveRemote()
@@ -217,242 +259,314 @@ namespace FolderTools.App
                 MessageBox.Show(this, "Не удалось проверить remote:\r\n" + ex.Message,
                     "FolderTools — " + EngineDisplayName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
-            finally
-            {
-                UseWaitCursor = false;
-            }
+            finally { UseWaitCursor = false; }
         }
-    }
 
-    internal static class RemoteConfigWizard
-    {
-        public static bool Run(IWin32Window owner, RemoteEngine engine, string? configPassword,
-            string name, string? provider, bool isNew)
+        private void TestAllRemotes()
         {
-            byte[]? previousConfig = null;
-            bool snapshotCaptured = isNew;
-            bool done = false;
+            UseWaitCursor = true;
             try
             {
-                if (!isNew)
+                IReadOnlyList<RemoteTestResult> results = RcloneBackendManager.TestConfiguredRemotes(_engine, _configPassword);
+                if (results.Count == 0)
                 {
-                    previousConfig = RcloneBackendManager.CaptureConfig(engine);
-                    if (previousConfig == null)
-                        throw new InvalidOperationException("Файл конфига не найден; редактирование существующего remote остановлено.");
-                    snapshotCaptured = true;
+                    MessageBox.Show(this, "В конфигурации пока нет облачных подключений для проверки.",
+                        "Проверка всех remote-ов — " + EngineDisplayName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
                 }
-                RemoteConfigStep step = isNew
-                    ? RcloneBackendManager.BeginCreateRemote(engine, name, provider ?? string.Empty, configPassword)
-                    : RcloneBackendManager.BeginUpdateRemote(engine, name, configPassword);
-
-                while (!step.IsComplete)
-                {
-                    using (var prompt = new RemoteConfigQuestionForm(name, step.Option!, step.Error))
-                    {
-                        if (prompt.ShowDialog(owner) != DialogResult.OK)
-                        {
-                            string rollbackError = RollBack(engine, name, configPassword, isNew, previousConfig);
-                            if (rollbackError.Length > 0)
-                                MessageBox.Show(owner, "Настройка отменена, но откат не завершился. Проверьте конфиг вручную:\r\n" + rollbackError,
-                                    "FolderTools — remote", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                            return false;
-                        }
-                        step = RcloneBackendManager.ContinueRemoteConfig(engine, name, step.State,
-                            prompt.Answer, configPassword);
-                    }
-                }
-
-                if (!string.IsNullOrWhiteSpace(step.Error))
-                    throw new InvalidOperationException(step.Error);
-                done = true;
-                MessageBox.Show(owner, "Remote «" + name + "» сохранён в конфиге "
-                    + (engine == RemoteEngine.Rclone ? "rclone" : "bclone") + ".",
-                    "FolderTools — cloud remote", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return true;
+                int succeeded = results.Count(result => result.Success);
+                string report = "Проверка всех подключений завершена: " + succeeded + " из " + results.Count + " доступны.\r\n\r\n" +
+                                string.Join("\r\n\r\n", results.Select(result =>
+                                    (result.Success ? "✓ " : "✗ ") + result.Remote + ":\r\n" + result.Message));
+                MessageBox.Show(this, report, "Проверка всех remote-ов — " + EngineDisplayName,
+                    MessageBoxButtons.OK, succeeded == results.Count ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             }
             catch (Exception ex)
             {
-                string rollbackError = done || !snapshotCaptured
-                    ? string.Empty
-                    : RollBack(engine, name, configPassword, isNew, previousConfig);
-                string detail = "Не удалось завершить настройку remote «" + name + "»:\r\n" + ex.Message;
-                if (rollbackError.Length > 0) detail += "\r\n\r\nОткат также завершился ошибкой: " + rollbackError;
-                MessageBox.Show(owner, detail,
-                    "FolderTools — remote", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return false;
+                MessageBox.Show(this, "Не удалось проверить список подключений:\r\n" + ex.Message,
+                    "FolderTools — " + EngineDisplayName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
-            finally
+            finally { UseWaitCursor = false; }
+        }
+    }
+
+    internal sealed class RemoteConfigEditorForm : Form
+    {
+        private readonly RemoteProviderInfo _provider;
+        private readonly HashSet<string> _existingNames;
+        private readonly TextBox _name = new TextBox();
+        private readonly Label _validation = new Label();
+        private readonly Label _status = new Label();
+        private readonly CheckBox _showAdvanced = new CheckBox();
+        private readonly TableLayoutPanel _fields = new TableLayoutPanel();
+        private readonly Dictionary<string, Func<string>> _readers = new Dictionary<string, Func<string>>(StringComparer.OrdinalIgnoreCase);
+        private readonly Func<string, string?, string, IReadOnlyDictionary<string, string>, RemoteTestResult> _test;
+        private readonly Func<string, string?, string, IReadOnlyDictionary<string, string>, RemoteTestResult> _save;
+        private string? _originalRemoteName;
+
+        public RemoteConfigEditorForm(string engineDisplayName, RemoteProviderInfo provider, string initialName,
+            string? originalRemoteName, IReadOnlyDictionary<string, string> initialValues,
+            IEnumerable<string> existingNames,
+            Func<string, string?, string, IReadOnlyDictionary<string, string>, RemoteTestResult> test,
+            Func<string, string?, string, IReadOnlyDictionary<string, string>, RemoteTestResult> save)
+        {
+            _provider = provider;
+            _originalRemoteName = originalRemoteName;
+            _existingNames = new HashSet<string>(existingNames ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+            _test = test;
+            _save = save;
+
+            Text = (originalRemoteName == null ? "Новое подключение" : "Изменение подключения") + " — " + provider.Name;
+            StartPosition = FormStartPosition.CenterParent;
+            MinimizeBox = false;
+            MaximizeBox = true;
+            ShowInTaskbar = false;
+            ClientSize = new Size(820, 680);
+            MinimumSize = new Size(700, 520);
+            Font = new Font("Segoe UI", 9F);
+
+            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(12) };
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+
+            var nameLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = Padding.Empty };
+            nameLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 180));
+            nameLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            nameLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 25));
+            nameLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 27));
+            nameLayout.Controls.Add(new Label { Text = "Имя подключения", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, 0);
+            _name.Dock = DockStyle.Fill;
+            _name.Text = initialName;
+            _name.TextChanged += (s, e) => ValidateName();
+            nameLayout.Controls.Add(_name, 1, 0);
+            _validation.Dock = DockStyle.Fill;
+            _validation.TextAlign = ContentAlignment.MiddleLeft;
+            nameLayout.Controls.Add(_validation, 1, 1);
+            root.Controls.Add(nameLayout, 0, 0);
+
+            _showAdvanced.Text = "Показать расширенные параметры backend-а";
+            _showAdvanced.Dock = DockStyle.Fill;
+            _showAdvanced.CheckedChanged += (s, e) => UpdateAdvancedVisibility();
+            root.Controls.Add(_showAdvanced, 0, 1);
+
+            var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BorderStyle = BorderStyle.FixedSingle };
+            _fields.Dock = DockStyle.Top;
+            _fields.AutoSize = true;
+            _fields.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            _fields.ColumnCount = 2;
+            _fields.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 230));
+            _fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            _fields.Padding = new Padding(8);
+            scroll.Controls.Add(_fields);
+            root.Controls.Add(scroll, 0, 2);
+
+            _status.Dock = DockStyle.Fill;
+            _status.TextAlign = ContentAlignment.MiddleLeft;
+            _status.ForeColor = Color.FromArgb(75, 75, 75);
+            root.Controls.Add(_status, 0, 3);
+
+            var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+            var cancel = new Button { Text = "Закрыть", Width = 90, Height = 28, DialogResult = DialogResult.Cancel };
+            var saveButton = new Button { Text = "Сохранить", Width = 100, Height = 28 };
+            var testButton = new Button { Text = "Проверить подключение", Width = 170, Height = 28 };
+            cancel.Click += (s, e) => Close();
+            saveButton.Click += (s, e) => SaveValues();
+            testButton.Click += (s, e) => TestValues();
+            buttons.Controls.Add(cancel);
+            buttons.Controls.Add(saveButton);
+            buttons.Controls.Add(testButton);
+            root.Controls.Add(buttons, 0, 4);
+            Controls.Add(root);
+            AcceptButton = saveButton;
+            CancelButton = cancel;
+
+            BuildFields(initialValues);
+            ValidateName();
+        }
+
+        public string RemoteName => _name.Text.Trim();
+        public bool WasSaved { get; private set; }
+
+        private void BuildFields(IReadOnlyDictionary<string, string> values)
+        {
+            int row = 0;
+            foreach (RemoteConfigOption option in _provider.Options)
             {
-                if (previousConfig != null) Array.Clear(previousConfig, 0, previousConfig.Length);
+                string value = values.TryGetValue(option.Name, out string? configured) ? configured : option.DefaultValue;
+                var label = new Label
+                {
+                    Text = option.Name + (option.Required ? " *" : ""),
+                    Dock = DockStyle.Fill,
+                    AutoSize = true,
+                    MaximumSize = new Size(220, 0),
+                    TextAlign = ContentAlignment.TopLeft,
+                    Padding = new Padding(0, 7, 6, 3)
+                };
+                Control editor;
+                Func<string> reader;
+                if (string.Equals(option.Type, "bool", StringComparison.OrdinalIgnoreCase))
+                {
+                    var check = new CheckBox { Dock = DockStyle.Left, Checked = string.Equals(value, "true", StringComparison.OrdinalIgnoreCase) || value == "1" };
+                    editor = check;
+                    reader = () => check.Checked ? "true" : "false";
+                }
+                else if (option.Exclusive && option.Examples.Count > 0)
+                {
+                    var combo = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
+                    foreach (RemoteConfigExample example in option.Examples) combo.Items.Add(new EditorExampleItem(example));
+                    int selected = Enumerable.Range(0, combo.Items.Count)
+                        .FirstOrDefault(index => string.Equals(((EditorExampleItem)combo.Items[index]).Value, value, StringComparison.OrdinalIgnoreCase));
+                    if (combo.Items.Count > 0) combo.SelectedIndex = selected;
+                    editor = combo;
+                    reader = () => (combo.SelectedItem as EditorExampleItem)?.Value ?? string.Empty;
+                }
+                else
+                {
+                    var text = new TextBox { Dock = DockStyle.Top, Text = value, UseSystemPasswordChar = option.IsPassword };
+                    editor = text;
+                    reader = () => text.Text;
+                }
+
+                var help = new Label
+                {
+                    Text = option.Help,
+                    Dock = DockStyle.Top,
+                    AutoSize = true,
+                    MaximumSize = new Size(520, 0),
+                    ForeColor = Color.FromArgb(90, 90, 90),
+                    Padding = new Padding(0, 3, 0, 7)
+                };
+                var cell = new Panel { Dock = DockStyle.Fill, AutoSize = true, MinimumSize = new Size(0, 34), Padding = new Padding(0, 4, 4, 4) };
+                cell.Controls.Add(help);
+                cell.Controls.Add(editor);
+                _fields.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                _fields.Controls.Add(label, 0, row);
+                _fields.Controls.Add(cell, 1, row);
+                _readers[option.Name] = reader;
+                row++;
+            }
+            if (_provider.Options.Count == 0)
+            {
+                _fields.Controls.Add(new Label
+                {
+                    Text = "Для этого backend-а движок не предоставил параметров в каталоге. Проверьте, что rclone/bclone обновлён.",
+                    AutoSize = true,
+                    MaximumSize = new Size(700, 0),
+                    Padding = new Padding(10)
+                }, 0, 0);
+                _fields.SetColumnSpan(_fields.Controls[_fields.Controls.Count - 1], 2);
+            }
+            UpdateAdvancedVisibility();
+        }
+
+        private void UpdateAdvancedVisibility()
+        {
+            for (int row = 0; row < _provider.Options.Count; row++)
+            {
+                if (!_provider.Options[row].Advanced) continue;
+                Control? label = _fields.GetControlFromPosition(0, row);
+                Control? value = _fields.GetControlFromPosition(1, row);
+                if (label != null) label.Visible = _showAdvanced.Checked;
+                if (value != null) value.Visible = _showAdvanced.Checked;
             }
         }
 
-        private static string RollBack(RemoteEngine engine, string name, string? configPassword,
-            bool isNew, byte[]? previousConfig)
+        private IReadOnlyDictionary<string, string> ReadValues()
         {
+            var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<string, Func<string>> item in _readers) values[item.Key] = item.Value();
+            return values;
+        }
+
+        private void ValidateName()
+        {
+            string name = RemoteName;
+            bool syntaxOk = !string.IsNullOrWhiteSpace(name) && name.Length <= 128 &&
+                            name.IndexOfAny(new[] { ':', '/', '\\', '[', ']', '\r', '\n', '\0' }) < 0;
+            bool duplicate = syntaxOk && _existingNames.Contains(name) &&
+                             !string.Equals(name, _originalRemoteName, StringComparison.OrdinalIgnoreCase);
+            if (!syntaxOk)
+            {
+                _validation.Text = "Имя обязательно; нельзя использовать :, /, \\, [ или ].";
+                _validation.ForeColor = Color.DarkRed;
+            }
+            else if (duplicate)
+            {
+                _validation.Text = "Remote с таким именем уже существует.";
+                _validation.ForeColor = Color.DarkRed;
+            }
+            else
+            {
+                _validation.Text = "Имя свободно.";
+                _validation.ForeColor = Color.DarkGreen;
+            }
+        }
+
+        private bool NameIsAvailable()
+        {
+            ValidateName();
+            return _validation.ForeColor == Color.DarkGreen;
+        }
+
+        private void TestValues()
+        {
+            if (!NameIsAvailable()) return;
+            UseWaitCursor = true;
             try
             {
-                if (isNew)
+                RemoteTestResult result = _test(RemoteName, _originalRemoteName, _provider.Name, ReadValues());
+                _status.Text = result.Success ? "Проверка пройдена: " + result.Message : "Проверка не пройдена: " + result.Message;
+                _status.ForeColor = result.Success ? Color.DarkGreen : Color.DarkRed;
+            }
+            catch (Exception ex)
+            {
+                _status.Text = "Ошибка проверки: " + ex.Message;
+                _status.ForeColor = Color.DarkRed;
+            }
+            finally { UseWaitCursor = false; }
+        }
+
+        private void SaveValues()
+        {
+            if (!NameIsAvailable()) return;
+            UseWaitCursor = true;
+            try
+            {
+                string? previousName = _originalRemoteName;
+                RemoteTestResult result = _save(RemoteName, _originalRemoteName, _provider.Name, ReadValues());
+                if (previousName != null) _existingNames.Remove(previousName);
+                _originalRemoteName = RemoteName;
+                _existingNames.Add(RemoteName);
+                WasSaved = true;
+                if (result.Success)
                 {
-                    bool exists = RcloneBackendManager.GetConfiguredRemoteNames(engine, configPassword)
-                        .Any(remote => string.Equals(remote, name, StringComparison.OrdinalIgnoreCase));
-                    if (exists) RcloneBackendManager.DeleteRemote(engine, name, configPassword);
+                    _status.Text = "Сохранено. Проверка после сохранения пройдена: " + result.Message;
+                    _status.ForeColor = Color.DarkGreen;
+                    DialogResult = DialogResult.OK;
+                    Close();
                 }
-                else RcloneBackendManager.RestoreConfig(engine, previousConfig);
-                return string.Empty;
-            }
-            catch (Exception ex) { return ex.Message; }
-        }
-    }
-
-    internal sealed class RemoteConfigNameForm : Form
-    {
-        private readonly TextBox _name = new TextBox();
-        public RemoteConfigNameForm(string defaultName)
-        {
-            Text = "Имя облачного remote";
-            StartPosition = FormStartPosition.CenterParent;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MinimizeBox = false;
-            MaximizeBox = false;
-            ShowInTaskbar = false;
-            ClientSize = new Size(430, 145);
-            Font = new Font("Segoe UI", 9F);
-            var label = new Label { Text = "Имя подключения (например, cloud):", Dock = DockStyle.Top, Height = 30 };
-            _name.Dock = DockStyle.Top;
-            _name.Text = defaultName;
-            var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 38, FlowDirection = FlowDirection.RightToLeft };
-            var ok = new Button { Text = "Далее", Width = 90, Height = 28, DialogResult = DialogResult.OK };
-            var cancel = new Button { Text = "Отмена", Width = 90, Height = 28, DialogResult = DialogResult.Cancel };
-            buttons.Controls.Add(cancel);
-            buttons.Controls.Add(ok);
-            Controls.Add(_name);
-            Controls.Add(buttons);
-            Controls.Add(label);
-            AcceptButton = ok;
-            CancelButton = cancel;
-        }
-        public string RemoteName => _name.Text.Trim();
-    }
-
-    internal sealed class RemoteConfigQuestionForm : Form
-    {
-        private readonly RemoteConfigOption _option;
-        private readonly TextBox _value = new TextBox();
-        private readonly ComboBox _choices = new ComboBox();
-
-        public RemoteConfigQuestionForm(string remoteName, RemoteConfigOption option, string error)
-        {
-            _option = option;
-            Text = "Настройка «" + remoteName + "» — " + option.Name;
-            StartPosition = FormStartPosition.CenterParent;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MinimizeBox = false;
-            MaximizeBox = false;
-            ShowInTaskbar = false;
-            ClientSize = new Size(560, option.Examples.Count > 0 ? 390 : 340);
-            Font = new Font("Segoe UI", 9F);
-
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(12) };
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, option.Examples.Count > 0 ? 64 : 1));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-
-            var title = new Label
-            {
-                Text = option.Name + (option.Required ? " (обязательно)" : "")
-                       + (option.IsPassword ? " — секретное значение" : ""),
-                Dock = DockStyle.Fill,
-                Font = new Font("Segoe UI", 9F, FontStyle.Bold)
-            };
-            var help = new TextBox
-            {
-                Dock = DockStyle.Fill,
-                Multiline = true,
-                ReadOnly = true,
-                ScrollBars = ScrollBars.Vertical,
-                BorderStyle = BorderStyle.None,
-                BackColor = SystemColors.Control,
-                Text = string.IsNullOrWhiteSpace(option.Help) ? "Введите значение для этого backend-а." : option.Help
-            };
-            _value.Dock = DockStyle.Fill;
-            _value.UseSystemPasswordChar = option.IsPassword;
-            _value.Text = option.DefaultValue;
-
-            _choices.Dock = DockStyle.Fill;
-            _choices.DropDownStyle = ComboBoxStyle.DropDownList;
-            foreach (RemoteConfigExample example in option.Examples)
-                _choices.Items.Add(new RemoteConfigExampleItem(example));
-            if (option.Examples.Count > 0)
-            {
-                RemoteConfigExampleItem? initial = _choices.Items.Cast<RemoteConfigExampleItem>()
-                    .FirstOrDefault(item => string.Equals(item.Value, option.DefaultValue, StringComparison.OrdinalIgnoreCase));
-                if (initial != null) _choices.SelectedItem = initial;
-                else if (!option.Exclusive) _choices.Text = option.DefaultValue;
-                _choices.SelectedIndexChanged += (s, e) => _value.Text = SelectedChoiceValue();
-            }
-
-            var errorLabel = new Label
-            {
-                Dock = DockStyle.Fill,
-                Text = error,
-                ForeColor = Color.DarkRed,
-                Visible = !string.IsNullOrWhiteSpace(error)
-            };
-            var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
-            var ok = new Button { Text = "Продолжить", Width = 110, Height = 28, DialogResult = DialogResult.OK };
-            var cancel = new Button { Text = "Отмена", Width = 90, Height = 28, DialogResult = DialogResult.Cancel };
-            ok.Click += (s, e) =>
-            {
-                string answer = Answer;
-                if (option.Required && string.IsNullOrWhiteSpace(answer))
+                else
                 {
-                    DialogResult = DialogResult.None;
-                    MessageBox.Show(this, "Для этого параметра нужно указать значение.", Text,
-                        MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    _status.Text = "Подключение сохранено, но проверка не пройдена: " + result.Message + " Исправьте параметры и сохраните ещё раз.";
+                    _status.ForeColor = Color.DarkRed;
                 }
-            };
-            buttons.Controls.Add(cancel);
-            buttons.Controls.Add(ok);
-
-            layout.Controls.Add(title, 0, 0);
-            layout.Controls.Add(help, 0, 1);
-            layout.Controls.Add(_value, 0, 2);
-            if (option.Examples.Count > 0) layout.Controls.Add(_choices, 0, 3);
-            layout.Controls.Add(errorLabel, 0, 4);
-            layout.Controls.Add(buttons, 0, 5);
-            Controls.Add(layout);
-            AcceptButton = ok;
-            CancelButton = cancel;
-            if (option.Exclusive && option.Examples.Count > 0)
-            {
-                _value.Visible = false;
-                _choices.SelectedIndexChanged += (s, e) => { };
             }
-        }
-
-        public string Answer
-        {
-            get
+            catch (Exception ex)
             {
-                if (_option.Exclusive && _option.Examples.Count > 0) return SelectedChoiceValue();
-                return _value.Text;
+                _status.Text = "Не удалось сохранить: " + ex.Message;
+                _status.ForeColor = Color.DarkRed;
             }
+            finally { UseWaitCursor = false; }
         }
 
-        private string SelectedChoiceValue()
-        {
-            return (_choices.SelectedItem as RemoteConfigExampleItem)?.Value ?? _choices.Text;
-        }
-
-        private sealed class RemoteConfigExampleItem
+        private sealed class EditorExampleItem
         {
             private readonly RemoteConfigExample _example;
-            public RemoteConfigExampleItem(RemoteConfigExample example) { _example = example; }
+            public EditorExampleItem(RemoteConfigExample example) { _example = example; }
             public string Value => _example.Value;
             public override string ToString() => string.IsNullOrWhiteSpace(_example.Help)
                 ? _example.Value : _example.Value + " — " + _example.Help;

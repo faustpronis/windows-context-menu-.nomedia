@@ -59,7 +59,7 @@ namespace FolderTools.App
             var footer = new Label
             {
                 Dock = DockStyle.Fill,
-                Text = "Выберите хранилище и нажмите «Настроить»; далее FolderTools проведёт по вопросам выбранного backend-а.",
+                Text = "Выберите хранилище и нажмите «Настроить»; параметры и имя подключения задаются в одном окне.",
                 ForeColor = Color.FromArgb(80, 80, 80),
                 Padding = new Padding(0, 7, 0, 0)
             };

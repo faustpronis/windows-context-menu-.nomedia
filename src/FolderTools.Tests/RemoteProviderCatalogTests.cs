@@ -21,6 +21,33 @@ namespace FolderTools.Tests
         }
 
         [Fact]
+        public void Parse_RetainsProviderOptionMetadataForEditor()
+        {
+            const string json = "[{\"Name\":\"demo\",\"Description\":\"Demo\",\"Options\":[{" +
+                                "\"Name\":\"token\",\"Help\":\"Access token\",\"Type\":\"string\"," +
+                                "\"Default\":\"\",\"Required\":true,\"IsPassword\":true,\"Advanced\":false," +
+                                "\"Exclusive\":false,\"Examples\":[{\"Value\":\"abc\",\"Help\":\"Example token\"}]},{" +
+                                "\"Name\":\"region\",\"Type\":\"string\",\"Default\":\"eu\",\"Advanced\":true," +
+                                "\"Exclusive\":true,\"Examples\":[{\"Value\":\"eu\",\"Help\":\"Europe\"}]}]}]";
+
+            var provider = Assert.Single(RemoteProviderCatalog.Parse(json));
+
+            Assert.Equal(2, provider.Options.Count);
+            var token = provider.Options[0];
+            Assert.Equal("token", token.Name);
+            Assert.Equal("Access token", token.Help);
+            Assert.True(token.Required);
+            Assert.True(token.IsPassword);
+            Assert.False(token.Advanced);
+            Assert.Equal("abc", Assert.Single(token.Examples).Value);
+            Assert.Equal("Example token", token.Examples[0].Help);
+            var region = provider.Options[1];
+            Assert.Equal("eu", region.DefaultValue);
+            Assert.True(region.Advanced);
+            Assert.True(region.Exclusive);
+        }
+
+        [Fact]
         public void Parse_ReadsRegistryKeyedByBackendName()
         {
             const string json = "{\"dropbox\":{\"Name\":\"dropbox\",\"Description\":\"Dropbox\"},\"drive\":{\"Name\":\"drive\",\"Description\":\"Google Drive\"}}";

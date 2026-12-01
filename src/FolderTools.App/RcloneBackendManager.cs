@@ -21,14 +21,17 @@ namespace FolderTools.App
 
     internal sealed class RemoteProviderInfo
     {
-        public RemoteProviderInfo(string name, string description)
+        public RemoteProviderInfo(string name, string description,
+            IReadOnlyList<RemoteConfigOption> options)
         {
             Name = name;
             Description = description;
+            Options = options;
         }
 
         public string Name { get; }
         public string Description { get; }
+        public IReadOnlyList<RemoteConfigOption> Options { get; }
         public override string ToString() => string.IsNullOrWhiteSpace(Description) ? Name : Name + " — " + Description;
     }
 
@@ -60,7 +63,8 @@ namespace FolderTools.App
     internal sealed class RemoteConfigOption
     {
         public RemoteConfigOption(string name, string help, string type, string defaultValue,
-            bool required, bool isPassword, bool exclusive, IReadOnlyList<RemoteConfigExample> examples)
+            bool required, bool isPassword, bool exclusive, IReadOnlyList<RemoteConfigExample> examples,
+            bool advanced = false)
         {
             Name = name;
             Help = help;
@@ -70,6 +74,7 @@ namespace FolderTools.App
             IsPassword = isPassword;
             Exclusive = exclusive;
             Examples = examples;
+            Advanced = advanced;
         }
         public string Name { get; }
         public string Help { get; }
@@ -79,6 +84,7 @@ namespace FolderTools.App
         public bool IsPassword { get; }
         public bool Exclusive { get; }
         public IReadOnlyList<RemoteConfigExample> Examples { get; }
+        public bool Advanced { get; }
     }
 
     internal sealed class RemoteConfigStep
@@ -266,7 +272,11 @@ namespace FolderTools.App
             }
 
             return providers
-                .Select(provider => new RemoteProviderInfo(provider.Name, provider.Description))
+                .Select(provider => new RemoteProviderInfo(provider.Name, provider.Description,
+                    provider.Options.Select(option => new RemoteConfigOption(option.Name, option.Help,
+                        option.Type, option.DefaultValue, option.Required, option.IsPassword, option.Exclusive,
+                        option.Examples.Select(example => new RemoteConfigExample(example.Value, example.Help)).ToArray(),
+                        option.Advanced)).ToArray()))
                 .OrderBy(provider => provider.Name, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
         }
@@ -285,25 +295,67 @@ namespace FolderTools.App
         }
 
         public static RemoteConfigStep BeginCreateRemote(RemoteEngine engine, string name, string provider,
-            string? configPassword = null)
+            string? configPassword = null, string? configPathOverride = null)
         {
             return RunConfigStep(engine,
-                new[] { "config", "create", name, provider, "--all", "--non-interactive" }, configPassword);
+                new[] { "config", "create", name, provider, "--all", "--non-interactive" }, configPassword, configPathOverride);
         }
 
         public static RemoteConfigStep BeginUpdateRemote(RemoteEngine engine, string name,
-            string? configPassword = null)
+            string? configPassword = null, string? configPathOverride = null)
         {
             return RunConfigStep(engine,
-                new[] { "config", "update", name, "--all", "--non-interactive" }, configPassword);
+                new[] { "config", "update", name, "--all", "--non-interactive" }, configPassword, configPathOverride);
         }
 
         public static RemoteConfigStep ContinueRemoteConfig(RemoteEngine engine, string name, string state,
-            string result, string? configPassword = null)
+            string result, string? configPassword = null, string? configPathOverride = null)
         {
             return RunConfigStep(engine,
                 new[] { "config", "update", name, "--continue", "--state", state, "--result", result,
-                    "--non-interactive" }, configPassword);
+                    "--non-interactive" }, configPassword, configPathOverride);
+        }
+
+        public static IReadOnlyDictionary<string, string> ReadRemoteConfigValues(RemoteEngine engine, string name,
+            string? configPassword)
+        {
+            string temporaryConfig = CreateTemporaryConfig(engine);
+            try
+            {
+                var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                RemoteConfigStep step = BeginUpdateRemote(engine, name, configPassword, temporaryConfig);
+                for (int count = 0; !step.IsComplete && count < 512; count++)
+                {
+                    if (!string.IsNullOrWhiteSpace(step.Error)) throw new InvalidOperationException(step.Error);
+                    RemoteConfigOption option = step.Option ?? throw new InvalidDataException("Нет описания параметра при чтении настроек remote.");
+                    values[option.Name] = option.DefaultValue;
+                    step = ContinueRemoteConfig(engine, name, step.State, option.DefaultValue, configPassword, temporaryConfig);
+                }
+                if (!step.IsComplete) throw new InvalidDataException("Слишком много параметров backend-а.");
+                if (!string.IsNullOrWhiteSpace(step.Error)) throw new InvalidOperationException(step.Error);
+                return values;
+            }
+            finally { CleanupTemporaryConfig(temporaryConfig); }
+        }
+
+        public static void ApplyRemoteConfigValues(RemoteEngine engine, string name, string provider,
+            bool isNew, IReadOnlyDictionary<string, string> values, string? configPassword,
+            string? configPathOverride = null)
+        {
+            RemoteConfigStep step = isNew
+                ? BeginCreateRemote(engine, name, provider, configPassword, configPathOverride)
+                : BeginUpdateRemote(engine, name, configPassword, configPathOverride);
+            for (int count = 0; !step.IsComplete && count < 512; count++)
+            {
+                if (!string.IsNullOrWhiteSpace(step.Error)) throw new InvalidOperationException(step.Error);
+                RemoteConfigOption option = step.Option ?? throw new InvalidDataException("Нет описания параметра backend-а.");
+                string value = values.TryGetValue(option.Name, out string? supplied) ? supplied : option.DefaultValue;
+                if (option.Required && string.IsNullOrWhiteSpace(value))
+                    throw new InvalidOperationException("Не заполнен обязательный параметр «" + option.Name + "».");
+                step = ContinueRemoteConfig(engine, name, step.State, value, configPassword, configPathOverride);
+            }
+            if (!step.IsComplete) throw new InvalidDataException("Слишком много параметров backend-а.");
+            if (!string.IsNullOrWhiteSpace(step.Error)) throw new InvalidOperationException(step.Error);
         }
 
         public static void DeleteRemote(RemoteEngine engine, string name, string? configPassword = null)
@@ -315,10 +367,62 @@ namespace FolderTools.App
 
         public static RemoteTestResult TestRemote(RemoteEngine engine, string name, string? configPassword = null)
         {
-            ProcessResult result = Run(engine, new[] { "lsd", name + ":", "--max-depth", "1" }, configPassword, true);
-            return new RemoteTestResult(name, result.ExitCode == 0,
-                result.ExitCode == 0 ? "Подключение и просмотр каталогов прошли."
-                    : FirstLine(result.Error.Length == 0 ? result.Output : result.Error));
+            return TestRemoteOnConfig(engine, name, configPassword, null);
+        }
+
+        public static RemoteTestResult TestRemoteOnConfig(RemoteEngine engine, string name, string? configPassword,
+            string? configPathOverride)
+        {
+            try
+            {
+                ProcessResult result = Run(engine, new[] { "lsd", name + ":", "--max-depth", "1" }, configPassword, true, configPathOverride);
+                return new RemoteTestResult(name, result.ExitCode == 0,
+                    result.ExitCode == 0 ? "Подключение и чтение корневого каталога прошли."
+                        : DescribeConnectionError(result.Error.Length == 0 ? result.Output : result.Error));
+            }
+            catch (Exception ex)
+            {
+                return new RemoteTestResult(name, false, DescribeConnectionError(ex.Message));
+            }
+        }
+
+        public static string ReadRemoteProviderType(RemoteEngine engine, string name, string? configPassword)
+        {
+            ProcessResult result = Run(engine, new[] { "config", "show", name }, configPassword, true);
+            if (result.ExitCode != 0)
+                throw new InvalidOperationException(FirstLine(result.Error.Length == 0 ? result.Output : result.Error));
+            bool inSection = false;
+            foreach (string line in result.Output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string trimmed = line.Trim();
+                if (trimmed.StartsWith("[", StringComparison.Ordinal) && trimmed.EndsWith("]", StringComparison.Ordinal))
+                {
+                    inSection = string.Equals(trimmed.Substring(1, trimmed.Length - 2), name, StringComparison.OrdinalIgnoreCase);
+                    continue;
+                }
+                if (!inSection) continue;
+                int separator = trimmed.IndexOf('=');
+                if (separator > 0 && string.Equals(trimmed.Substring(0, separator).Trim(), "type", StringComparison.OrdinalIgnoreCase))
+                    return trimmed.Substring(separator + 1).Trim();
+            }
+            throw new InvalidDataException("В конфигурации не удалось определить backend remote «" + name + "».");
+        }
+
+        public static string CreateTemporaryConfig(RemoteEngine engine)
+        {
+            Directory.CreateDirectory(ConfigDirectory);
+            string temporary = Path.Combine(ConfigDirectory, "editor-test-" + Guid.NewGuid().ToString("N") + ".conf");
+            string current = ConfigPath(engine);
+            if (File.Exists(current)) File.Copy(current, temporary, false);
+            else File.WriteAllText(temporary, string.Empty, new UTF8Encoding(false));
+            return temporary;
+        }
+
+        public static void CleanupTemporaryConfig(string path)
+        {
+            TryDelete(path);
+            TryDelete(path + ".lock");
+            TryDelete(path + ".old");
         }
 
         public static byte[]? CaptureConfig(RemoteEngine engine)
@@ -340,9 +444,9 @@ namespace FolderTools.App
         }
 
         private static RemoteConfigStep RunConfigStep(RemoteEngine engine, IEnumerable<string> arguments,
-            string? configPassword)
+            string? configPassword, string? configPathOverride = null)
         {
-            ProcessResult result = Run(engine, arguments, configPassword, true);
+            ProcessResult result = Run(engine, arguments, configPassword, true, configPathOverride);
             if (result.ExitCode != 0)
                 throw new InvalidOperationException(FirstLine(result.Error.Length == 0 ? result.Output : result.Error));
             if (string.IsNullOrWhiteSpace(result.Output))
@@ -385,7 +489,7 @@ namespace FolderTools.App
 
                 var configOption = new RemoteConfigOption(name, help, type, defaultValue,
                     ReadJsonBool(option, "Required"), ReadJsonBool(option, "IsPassword"),
-                    ReadJsonBool(option, "Exclusive"), examples);
+                    ReadJsonBool(option, "Exclusive"), examples, ReadJsonBool(option, "Advanced"));
                 return new RemoteConfigStep(state, configOption, error);
             }
             catch (InvalidDataException) { throw; }
@@ -414,7 +518,7 @@ namespace FolderTools.App
             ProcessResult list = Run(engine, new[] { "listremotes" }, configPassword, true);
             if (list.ExitCode != 0)
             {
-                throw new InvalidOperationException(FirstLine(list.Error.Length == 0 ? list.Output : list.Error));
+                throw new InvalidOperationException(DescribeConnectionError(list.Error.Length == 0 ? list.Output : list.Error));
             }
 
             string[] remotes = list.Output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
@@ -424,19 +528,14 @@ namespace FolderTools.App
                 .ToArray();
             if (remotes.Length == 0)
             {
-                return new[] { new RemoteTestResult("(нет настроенных подключений)", false,
-                    "В конфигурации пока нет remote-подключений.") };
+                return Array.Empty<RemoteTestResult>();
             }
 
-            return remotes.Select(remote =>
-            {
-                ProcessResult test = Run(engine, new[] { "lsd", remote + ":", "--max-depth", "1" }, configPassword, true);
-                return new RemoteTestResult(remote, test.ExitCode == 0,
-                    test.ExitCode == 0 ? "Подключение и просмотр каталогов прошли." : FirstLine(test.Error.Length == 0 ? test.Output : test.Error));
-            }).ToArray();
+            return remotes.Select(remote => TestRemote(engine, remote, configPassword)).ToArray();
         }
 
-        private static ProcessResult Run(RemoteEngine engine, IEnumerable<string> arguments, string? configPassword, bool useConfig)
+        private static ProcessResult Run(RemoteEngine engine, IEnumerable<string> arguments, string? configPassword,
+            bool useConfig, string? configPathOverride = null)
         {
             string executable = ExecutablePath(engine);
             if (!File.Exists(executable))
@@ -445,7 +544,7 @@ namespace FolderTools.App
             }
 
             Directory.CreateDirectory(ConfigDirectory);
-            var args = new List<string> { "--config", Quote(ConfigPath(engine)) };
+            var args = new List<string> { "--config", Quote(configPathOverride ?? ConfigPath(engine)) };
             args.AddRange(arguments.Select(Quote));
             var start = new ProcessStartInfo
             {
@@ -537,6 +636,34 @@ namespace FolderTools.App
         {
             string line = (value ?? string.Empty).Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "неизвестная ошибка";
             return line.Length > 500 ? line.Substring(0, 500) : line;
+        }
+
+        private static string DescribeConnectionError(string value)
+        {
+            string technical = FirstLine(value);
+            string lower = technical.ToLowerInvariant();
+            string explanation;
+            if (lower.Contains("timeout") || lower.Contains("timed out") || lower.Contains("deadline exceeded"))
+                explanation = "Сервис не ответил вовремя. Проверьте интернет-соединение и доступность облачного сервиса.";
+            else if (lower.Contains("no such host") || lower.Contains("name resolution") || lower.Contains("lookup "))
+                explanation = "Не удалось найти адрес сервиса. Проверьте настройки адреса и DNS.";
+            else if (lower.Contains("connection refused") || lower.Contains("actively refused"))
+                explanation = "Сервер отклонил сетевое соединение. Проверьте доступность сервиса и сетевые ограничения.";
+            else if (lower.Contains("unauthorized") || lower.Contains("invalid_grant") || lower.Contains("401") || lower.Contains("authentication failed"))
+                explanation = "Сервис отклонил авторизацию. Проверьте логин, пароль или обновите токен доступа.";
+            else if (lower.Contains("forbidden") || lower.Contains("permission denied") || lower.Contains("403"))
+                explanation = "Доступ запрещён. Проверьте права учётной записи и разрешения приложения в облачном сервисе.";
+            else if (lower.Contains("404") || lower.Contains("not found") || lower.Contains("doesn't exist") || lower.Contains("does not exist"))
+                explanation = "Удалённый ресурс или корневой каталог не найден. Проверьте имя подключения и настройки backend-а.";
+            else if (lower.Contains("certificate") || lower.Contains("x509") || lower.Contains("tls"))
+                explanation = "Не удалось установить защищённое соединение. Проверьте сертификат, дату и настройки TLS.";
+            else if (lower.Contains("rate limit") || lower.Contains("too many requests") || lower.Contains("429") || lower.Contains("quota"))
+                explanation = "Облачный сервис ограничил запросы или квота исчерпана. Попробуйте позже и проверьте лимиты аккаунта.";
+            else if (lower.Contains("config file") || lower.Contains("config section") || lower.Contains("didn't find section"))
+                explanation = "Не удалось прочитать профиль подключения. Проверьте конфиг и пароль его шифрования.";
+            else
+                explanation = "Не удалось подключиться или прочитать корневой каталог. Проверьте настройки профиля и состояние сервиса.";
+            return explanation + "\r\nТехническая причина: " + technical;
         }
 
         private static void TryDelete(string path)
