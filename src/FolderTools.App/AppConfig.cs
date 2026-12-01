@@ -48,6 +48,15 @@ namespace FolderTools.App
             }
         }
 
+        public static bool LogErrors
+        {
+            get
+            {
+                try { return Read().LogErrors; }
+                catch (Exception) { return false; }
+            }
+        }
+
         public static void SetShowSuccess(bool value)
         {
             Write(s => s.ShowSuccess = value);

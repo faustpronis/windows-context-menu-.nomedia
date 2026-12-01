@@ -347,13 +347,15 @@ namespace FolderTools.Tests
             var settings = new FolderToolsSettings
             {
                 DeskEditPath = @"tools\DeskEdit.exe",
-                ShowSuccess = true
+                ShowSuccess = true,
+                LogErrors = true
             };
 
             var restored = SettingsStore.FromJson(SettingsStore.ToJson(settings));
 
             Assert.Equal(@"tools\DeskEdit.exe", restored.DeskEditPath);
             Assert.True(restored.ShowSuccess);
+            Assert.True(restored.LogErrors);
         }
 
         [Fact]
@@ -363,17 +365,19 @@ namespace FolderTools.Tests
 
             Assert.Null(restored.DeskEditPath);
             Assert.False(restored.ShowSuccess);
+            Assert.False(restored.LogErrors);
         }
 
         [Fact]
         public void Clone_CopiesMiscOptions()
         {
-            var settings = new FolderToolsSettings { DeskEditPath = "d.exe", ShowSuccess = true, RemoteEngine = "bclone", MasterPasswordHint = "hint" };
+            var settings = new FolderToolsSettings { DeskEditPath = "d.exe", ShowSuccess = true, LogErrors = true, RemoteEngine = "bclone", MasterPasswordHint = "hint" };
 
             var clone = settings.Clone();
 
             Assert.Equal("d.exe", clone.DeskEditPath);
             Assert.True(clone.ShowSuccess);
+            Assert.True(clone.LogErrors);
             Assert.Equal("bclone", clone.RemoteEngine);
             Assert.Equal("hint", clone.MasterPasswordHint);
         }

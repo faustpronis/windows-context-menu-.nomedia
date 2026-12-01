@@ -352,6 +352,8 @@ namespace FolderTools.App
                 string value = values.TryGetValue(option.Name, out string? supplied) ? supplied : option.DefaultValue;
                 if (option.Required && string.IsNullOrWhiteSpace(value))
                     throw new InvalidOperationException("Не заполнен обязательный параметр «" + option.Name + "».");
+                if (option.IsPassword && !string.IsNullOrEmpty(value) && !LooksObscuredPassword(value))
+                    value = ObscurePassword(engine, value, configPassword, configPathOverride);
                 step = ContinueRemoteConfig(engine, name, step.State, value, configPassword, configPathOverride);
             }
             if (!step.IsComplete) throw new InvalidDataException("Слишком много параметров backend-а.");
@@ -535,7 +537,7 @@ namespace FolderTools.App
         }
 
         private static ProcessResult Run(RemoteEngine engine, IEnumerable<string> arguments, string? configPassword,
-            bool useConfig, string? configPathOverride = null)
+            bool useConfig, string? configPathOverride = null, string? standardInput = null)
         {
             string executable = ExecutablePath(engine);
             if (!File.Exists(executable))
@@ -552,6 +554,7 @@ namespace FolderTools.App
                 Arguments = string.Join(" ", args),
                 UseShellExecute = false,
                 CreateNoWindow = true,
+                RedirectStandardInput = standardInput != null,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8,
@@ -567,6 +570,12 @@ namespace FolderTools.App
             {
                 Task<string> outputTask = ReadBoundedAsync(process.StandardOutput);
                 Task<string> errorTask = ReadBoundedAsync(process.StandardError);
+                if (standardInput != null)
+                {
+                    byte[] input = new UTF8Encoding(false).GetBytes(standardInput + "\n");
+                    process.StandardInput.BaseStream.Write(input, 0, input.Length);
+                    process.StandardInput.Close();
+                }
                 if (!process.WaitForExit(120000))
                 {
                     try { process.Kill(); } catch (InvalidOperationException) { }
@@ -643,7 +652,9 @@ namespace FolderTools.App
             string technical = FirstLine(value);
             string lower = technical.ToLowerInvariant();
             string explanation;
-            if (lower.Contains("timeout") || lower.Contains("timed out") || lower.Contains("deadline exceeded"))
+            if (lower.Contains("couldn't decrypt password") || lower.Contains("base64 decode failed"))
+                explanation = "Пароль Mega в конфиге имеет неподходящий формат. Введите пароль от аккаунта Mega ещё раз и сохраните подключение: FolderTools преобразует его в формат rclone автоматически.";
+            else if (lower.Contains("timeout") || lower.Contains("timed out") || lower.Contains("deadline exceeded"))
                 explanation = "Сервис не ответил вовремя. Проверьте интернет-соединение и доступность облачного сервиса.";
             else if (lower.Contains("no such host") || lower.Contains("name resolution") || lower.Contains("lookup "))
                 explanation = "Не удалось найти адрес сервиса. Проверьте настройки адреса и DNS.";
@@ -664,6 +675,39 @@ namespace FolderTools.App
             else
                 explanation = "Не удалось подключиться или прочитать корневой каталог. Проверьте настройки профиля и состояние сервиса.";
             return explanation + "\r\nТехническая причина: " + technical;
+        }
+
+        private static string ObscurePassword(RemoteEngine engine, string value, string? configPassword,
+            string? configPathOverride)
+        {
+            if (value.IndexOfAny(new[] { '\r', '\n' }) >= 0)
+                throw new InvalidOperationException("Пароль не может содержать перевод строки.");
+            ProcessResult result = Run(engine, new[] { "obscure", "-" }, configPassword, true,
+                configPathOverride, value);
+            if (result.ExitCode != 0 || string.IsNullOrWhiteSpace(result.Output))
+                throw new InvalidOperationException("Не удалось преобразовать пароль в формат rclone: " + FirstLine(result.Error));
+            return result.Output.Trim();
+        }
+
+        private static bool LooksObscuredPassword(string value)
+        {
+            // rclone uses unpadded base64url over an AES block (16 bytes) plus payload.
+            // This preserves existing password values instead of obscuring them twice.
+            if (value.Length < 22 || value.Any(character =>
+                    !(character >= 'A' && character <= 'Z') &&
+                    !(character >= 'a' && character <= 'z') &&
+                    !(character >= '0' && character <= '9') && character != '-' && character != '_'))
+                return false;
+            try
+            {
+                string base64 = value.Replace('-', '+').Replace('_', '/');
+                base64 += new string('=', (4 - base64.Length % 4) % 4);
+                return Convert.FromBase64String(base64).Length >= 16;
+            }
+            catch (FormatException)
+            {
+                return false;
+            }
         }
 
         private static void TryDelete(string path)

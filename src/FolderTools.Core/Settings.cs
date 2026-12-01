@@ -214,6 +214,7 @@ namespace FolderTools.Core
         public List<Destination> Destinations { get; set; }
         public string? DeskEditPath { get; set; }
         public bool ShowSuccess { get; set; }
+        public bool LogErrors { get; set; }
         public string RemoteEngine { get; set; }
         public string? MasterPasswordHint { get; set; }
 
@@ -226,6 +227,7 @@ namespace FolderTools.Core
                 Destinations = Destinations.Select(d => d.Clone()).ToList(),
                 DeskEditPath = DeskEditPath,
                 ShowSuccess = ShowSuccess,
+                LogErrors = LogErrors,
                 MasterPasswordHint = MasterPasswordHint,
                 RemoteEngine = RemoteEngine
             };

@@ -122,6 +122,8 @@ namespace FolderTools.App
             catch (Exception ex)
             {
                 _status.Text = "Не удалось прочитать конфиг: " + ex.Message;
+                AppLogger.Error("Чтение списка cloud remote-ов", ex);
+                ErrorDialog.Show(this, ex.Message, "Ошибка чтения cloud-конфига");
             }
             UpdateButtons();
         }
@@ -147,8 +149,8 @@ namespace FolderTools.App
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "Не удалось добавить remote:\r\n" + ex.Message,
-                    "FolderTools — " + EngineDisplayName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                AppLogger.Error("Добавление cloud remote", ex);
+                ErrorDialog.Show(this, "Не удалось добавить remote:\r\n" + ex.Message, "FolderTools — " + EngineDisplayName);
             }
         }
 
@@ -174,8 +176,8 @@ namespace FolderTools.App
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "Не удалось открыть подключение для изменения:\r\n" + ex.Message,
-                    "FolderTools — " + EngineDisplayName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                AppLogger.Error("Открытие cloud remote", ex);
+                ErrorDialog.Show(this, "Не удалось открыть подключение для изменения:\r\n" + ex.Message, "FolderTools — " + EngineDisplayName);
             }
         }
 
@@ -238,8 +240,8 @@ namespace FolderTools.App
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "Не удалось удалить remote:\r\n" + ex.Message,
-                    "FolderTools — " + EngineDisplayName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                AppLogger.Error("Удаление cloud remote", ex);
+                ErrorDialog.Show(this, "Не удалось удалить remote:\r\n" + ex.Message, "FolderTools — " + EngineDisplayName);
             }
         }
 
@@ -251,13 +253,13 @@ namespace FolderTools.App
             try
             {
                 RemoteTestResult result = RcloneBackendManager.TestRemote(_engine, name, _configPassword);
-                MessageBox.Show(this, result.Message, "Проверка " + name,
-                    MessageBoxButtons.OK, result.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                if (!result.Success) AppLogger.Error("Проверка cloud remote " + name, new InvalidOperationException(result.Message));
+                ErrorDialog.Show(this, result.Message, "Проверка " + name);
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "Не удалось проверить remote:\r\n" + ex.Message,
-                    "FolderTools — " + EngineDisplayName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                AppLogger.Error("Проверка cloud remote", ex);
+                ErrorDialog.Show(this, "Не удалось проверить remote:\r\n" + ex.Message, "FolderTools — " + EngineDisplayName);
             }
             finally { UseWaitCursor = false; }
         }
@@ -278,13 +280,13 @@ namespace FolderTools.App
                 string report = "Проверка всех подключений завершена: " + succeeded + " из " + results.Count + " доступны.\r\n\r\n" +
                                 string.Join("\r\n\r\n", results.Select(result =>
                                     (result.Success ? "✓ " : "✗ ") + result.Remote + ":\r\n" + result.Message));
-                MessageBox.Show(this, report, "Проверка всех remote-ов — " + EngineDisplayName,
-                    MessageBoxButtons.OK, succeeded == results.Count ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                if (succeeded != results.Count) AppLogger.Error("Проверка всех cloud remote-ов", new InvalidOperationException(report));
+                ErrorDialog.Show(this, report, "Проверка всех remote-ов — " + EngineDisplayName);
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "Не удалось проверить список подключений:\r\n" + ex.Message,
-                    "FolderTools — " + EngineDisplayName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                AppLogger.Error("Проверка списка cloud remote-ов", ex);
+                ErrorDialog.Show(this, "Не удалось проверить список подключений:\r\n" + ex.Message, "FolderTools — " + EngineDisplayName);
             }
             finally { UseWaitCursor = false; }
         }
@@ -521,11 +523,18 @@ namespace FolderTools.App
                 RemoteTestResult result = _test(RemoteName, _originalRemoteName, _provider.Name, ReadValues());
                 _status.Text = result.Success ? "Проверка пройдена: " + result.Message : "Проверка не пройдена: " + result.Message;
                 _status.ForeColor = result.Success ? Color.DarkGreen : Color.DarkRed;
+                if (!result.Success)
+                {
+                    AppLogger.Error("Проверка параметров cloud remote", new InvalidOperationException(result.Message));
+                    ErrorDialog.Show(this, result.Message, "Проверка подключения");
+                }
             }
             catch (Exception ex)
             {
                 _status.Text = "Ошибка проверки: " + ex.Message;
                 _status.ForeColor = Color.DarkRed;
+                AppLogger.Error("Проверка параметров cloud remote", ex);
+                ErrorDialog.Show(this, ex.Message, "Ошибка проверки подключения");
             }
             finally { UseWaitCursor = false; }
         }
@@ -553,12 +562,16 @@ namespace FolderTools.App
                 {
                     _status.Text = "Подключение сохранено, но проверка не пройдена: " + result.Message + " Исправьте параметры и сохраните ещё раз.";
                     _status.ForeColor = Color.DarkRed;
+                    AppLogger.Error("Проверка сохранённого cloud remote", new InvalidOperationException(result.Message));
+                    ErrorDialog.Show(this, result.Message, "Проверка подключения");
                 }
             }
             catch (Exception ex)
             {
                 _status.Text = "Не удалось сохранить: " + ex.Message;
                 _status.ForeColor = Color.DarkRed;
+                AppLogger.Error("Сохранение cloud remote", ex);
+                ErrorDialog.Show(this, ex.Message, "Ошибка сохранения подключения");
             }
             finally { UseWaitCursor = false; }
         }

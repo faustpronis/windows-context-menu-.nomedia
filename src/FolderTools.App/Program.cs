@@ -20,8 +20,9 @@ namespace FolderTools.App
             }
             catch (Exception ex)
             {
-                ShowError("Не удалось завершить перенос рабочих папок FolderTools в FolderTools-wd. " +
-                          "Перенос можно повторить после закрытия программы и проверки прав доступа.\n\n" + ex.Message);
+                AppLogger.Error("Миграция рабочих папок", ex);
+                ErrorDialog.Show(null, "Не удалось завершить перенос рабочих папок FolderTools в FolderTools-wd. " +
+                          "Перенос можно повторить после закрытия программы и проверки прав доступа.\r\n\r\n" + ex.Message, "FolderTools");
                 return 2;
             }
 
@@ -39,7 +40,8 @@ namespace FolderTools.App
             }
             catch (Exception ex)
             {
-                ShowError(ex.Message);
+                AppLogger.Error("Необработанная ошибка", ex);
+                ErrorDialog.Show(null, ex.Message, "FolderTools");
                 return 2;
             }
         }
@@ -476,7 +478,7 @@ namespace FolderTools.App
 
         private static void ShowError(string message)
         {
-            MessageBox.Show(message, "FolderTools", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            ErrorDialog.Show(null, message, "FolderTools");
         }
     }
 }

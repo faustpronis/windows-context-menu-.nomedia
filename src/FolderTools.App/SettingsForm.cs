@@ -33,6 +33,7 @@ namespace FolderTools.App
         private readonly TextBox _deskEditPath = new TextBox();
         private readonly Button _browseFolder = new Button();
         private readonly CheckBox _showSuccess = new CheckBox();
+        private readonly CheckBox _logErrors = new CheckBox();
         private string? _pendingMasterPassword;
         private readonly HashSet<string> _stagedCredentialIds = new HashSet<string>(StringComparer.Ordinal);
         private readonly Label _hint = new Label();
@@ -544,9 +545,9 @@ namespace FolderTools.App
             {
                 Dock = DockStyle.Top,
                 ColumnCount = 2,
-                RowCount = 5,
+                RowCount = 6,
                 AutoSize = true,
-                Height = 245
+                Height = 280
             };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 160));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -568,7 +569,16 @@ namespace FolderTools.App
             layout.Controls.Add(new Label { Text = "Уведомления:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 1);
             layout.Controls.Add(_showSuccess, 1, 1);
 
-            layout.Controls.Add(new Label { Text = "Меню Explorer:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 2);
+            _logErrors.Text = "Записывать ошибки в FolderTools.log рядом с программой";
+            _logErrors.AutoSize = true;
+            _logErrors.Anchor = AnchorStyles.Left;
+            var logRow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
+            logRow.Controls.Add(_logErrors);
+            logRow.Controls.Add(MakeButton("Открыть файл журнала", OpenLogFile));
+            layout.Controls.Add(new Label { Text = "Журнал ошибок:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 2);
+            layout.Controls.Add(logRow, 1, 2);
+
+            layout.Controls.Add(new Label { Text = "Меню Explorer:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 3);
             var menuButtons = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
@@ -579,9 +589,9 @@ namespace FolderTools.App
             menuButtons.Controls.Add(MakeButton("Установить / обновить", InstallOrUpdateMenu));
             menuButtons.Controls.Add(MakeButton("Очистить старые пункты", RepairMenuEntries));
             menuButtons.Controls.Add(MakeButton("Удалить меню", UninstallMenu));
-            layout.Controls.Add(menuButtons, 1, 2);
+            layout.Controls.Add(menuButtons, 1, 3);
 
-            layout.Controls.Add(new Label { Text = "Мастер-пароль SFTP:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 3);
+            layout.Controls.Add(new Label { Text = "Мастер-пароль SFTP:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 4);
             var credentialButtons = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
@@ -591,9 +601,9 @@ namespace FolderTools.App
             };
             credentialButtons.Controls.Add(MakeButton("Задать / изменить пароль и подсказку", ManageMasterPassword));
             credentialButtons.Controls.Add(MakeButton("Забыть на этом компьютере", ForgetLocalCredentials));
-            layout.Controls.Add(credentialButtons, 1, 3);
+            layout.Controls.Add(credentialButtons, 1, 4);
 
-            layout.Controls.Add(new Label { Text = "Обновления:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 4);
+            layout.Controls.Add(new Label { Text = "Обновления:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 5);
             var updateRow = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
@@ -613,7 +623,7 @@ namespace FolderTools.App
                 ForeColor = Color.FromArgb(70, 70, 70)
             };
             updateRow.Controls.Add(_updateStatusLabel);
-            layout.Controls.Add(updateRow, 1, 4);
+            layout.Controls.Add(updateRow, 1, 5);
 
             var note = new Label
             {
@@ -631,6 +641,7 @@ namespace FolderTools.App
                      + "регистрирует FolderTools и убирает отдельные «Копировать в» / «Переместить в».\r\n"
                      + "Поле DeskEdit можно оставить пустым: тогда программа ищет "
                      + "DeskEdit.exe рядом с собой и в C:\\Tools\\DeskEdit.\r\n"
+                     + "Журнал ошибок выключен по умолчанию; при включении файл FolderTools.log создаётся рядом с exe. Перед отправкой журнала проверьте его: в сообщениях сервисов могут встречаться адреса или идентификаторы аккаунта.\r\n"
                      + "Зашифрованные пароли лежат в переносимом конфиге; расшифрованные данные и master password — только в Credential Manager этой учётной записи Windows. «Забыть» удаляет локальный кэш только здесь; общего списка устройств нет.\r\n"
                      + "Синхронизируйте FolderTools.settings.json своим клиентом и не редактируйте настройки одновременно на нескольких компьютерах. Программа не объединяет конфликты синхронизации. Смена мастер-пароля не отзывает уже скопированные конфиги или локальные кэши: на других устройствах их нужно забыть отдельно."
             };
@@ -853,6 +864,26 @@ namespace FolderTools.App
         {
             _deskEditPath.Text = AppConfig.DeskEditPath ?? string.Empty;
             _showSuccess.Checked = AppConfig.ShowSuccess;
+            _logErrors.Checked = AppConfig.LogErrors;
+        }
+
+        private void OpenLogFile()
+        {
+            string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, AppLogger.FileName);
+            try
+            {
+                if (!File.Exists(path))
+                {
+                    MessageBox.Show(this, "Файл журнала ещё не создан. Включите журналирование и дождитесь ошибки.",
+                        "FolderTools", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                ErrorDialog.Show(this, "Не удалось открыть файл журнала:\r\n" + ex.Message, "FolderTools — журнал");
+            }
         }
 
         private void ManageMasterPassword()
@@ -1543,6 +1574,7 @@ namespace FolderTools.App
                 ? string.Empty
                 : AppPaths.ToStored(BaseDirectory, _deskEditPath.Text);
             _working.ShowSuccess = _showSuccess.Checked;
+            _working.LogErrors = _logErrors.Checked;
             string? savedHint = _working.MasterPasswordHint;
             _working.MasterPasswordHint = string.IsNullOrWhiteSpace(savedHint) ? null : savedHint!.Trim();
 

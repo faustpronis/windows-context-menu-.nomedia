@@ -202,6 +202,10 @@ namespace FolderTools.Core
             {
                 root.Add("showSuccess", true);
             }
+            if (settings.LogErrors)
+            {
+                root.Add("logErrors", true);
+            }
             if (!string.IsNullOrWhiteSpace(settings.MasterPasswordHint))
             {
                 root.Add("masterPasswordHint", settings.MasterPasswordHint);
@@ -225,6 +229,7 @@ namespace FolderTools.Core
             settings.SchemaVersion = root.GetInt("schemaVersion", 1);
             settings.DeskEditPath = root.GetString("deskEditPath");
             settings.ShowSuccess = root.GetBool("showSuccess", false);
+            settings.LogErrors = root.GetBool("logErrors", false);
             settings.RemoteEngine = string.Equals(root.GetString("remoteEngine"), "bclone", StringComparison.OrdinalIgnoreCase) ? "bclone" : "rclone";
             settings.MasterPasswordHint = root.GetString("masterPasswordHint");
 
