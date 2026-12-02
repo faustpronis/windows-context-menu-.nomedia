@@ -10,16 +10,18 @@ namespace FolderTools.App
     {
         private readonly RemoteEngine _engine;
         private readonly string? _configPassword;
+        private string? _preferredRemoteName;
         private readonly ListBox _remotes = new ListBox();
         private readonly Button _edit = new Button();
         private readonly Button _remove = new Button();
         private readonly Button _test = new Button();
         private readonly Label _status = new Label();
 
-        public CloudRemoteManagerForm(RemoteEngine engine, string? configPassword)
+        public CloudRemoteManagerForm(RemoteEngine engine, string? configPassword, string? preferredRemoteName = null)
         {
             _engine = engine;
             _configPassword = configPassword;
+            _preferredRemoteName = preferredRemoteName;
             Text = (engine == RemoteEngine.Rclone ? "rclone" : "bclone") + " — облачные подключения";
             StartPosition = FormStartPosition.CenterParent;
             MinimizeBox = false;
@@ -104,7 +106,7 @@ namespace FolderTools.App
         {
             try
             {
-                string? selected = SelectedRemote;
+                string? selected = SelectedRemote ?? _preferredRemoteName;
                 _remotes.BeginUpdate();
                 _remotes.Items.Clear();
                 foreach (string name in RcloneBackendManager.GetConfiguredRemoteNames(_engine, _configPassword))
@@ -115,6 +117,7 @@ namespace FolderTools.App
                     int index = selected == null ? -1 : _remotes.Items.IndexOf(selected);
                     _remotes.SelectedIndex = index >= 0 ? index : 0;
                 }
+                _preferredRemoteName = null;
                 _status.Text = _remotes.Items.Count == 0
                     ? "В конфиге пока нет облачных remote-ов. Нажмите «Добавить…» и выберите backend."
                     : "Выберите подключение для изменения, удаления или проверки. Двойной щелчок открывает редактор.";

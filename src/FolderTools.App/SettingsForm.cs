@@ -21,6 +21,7 @@ namespace FolderTools.App
         private FolderToolsSettings _working;
         private readonly ListBox _destinations = new ListBox();
         private readonly ListBox _remoteConnections = new ListBox();
+        private readonly List<CloudRemoteProfileItem> _cloudRemoteProfiles = new List<CloudRemoteProfileItem>();
         private readonly ComboBox _remoteEngine = new ComboBox();
         private readonly Label _remoteEngineStatus = new Label();
         private readonly ListBox _patterns = new ListBox();
@@ -59,6 +60,7 @@ namespace FolderTools.App
 
             BuildLayout();
             LoadDestinations();
+            LoadUnencryptedCloudProfiles();
             LoadMisc();
             NotifyMissingSftpCredentials();
             FormClosed += (sender, args) =>
@@ -186,6 +188,10 @@ namespace FolderTools.App
                 {
                     EditSftpDestination();
                 }
+                else if (Selected?.Type == DestinationType.Cloud)
+                {
+                    EditCloudDestination();
+                }
             };
 
             // AutoSize on the panel lets it grow when the four buttons do not fit on one
@@ -200,7 +206,9 @@ namespace FolderTools.App
             };
             listButtons.Controls.Add(MakeButton("Добавить", AddDestination));
             listButtons.Controls.Add(MakeButton("Добавить SFTP", AddSftpDestination));
+            listButtons.Controls.Add(MakeButton("Добавить облачную папку…", AddCloudDestination));
             listButtons.Controls.Add(MakeButton("Изменить SFTP…", EditSftpDestination));
+            listButtons.Controls.Add(MakeButton("Изменить облачную…", EditCloudDestination));
             listButtons.Controls.Add(MakeButton("Удалить", RemoveDestination));
             listButtons.Controls.Add(MakeButton("Вверх", () => MoveDestination(-1)));
             listButtons.Controls.Add(MakeButton("Вниз", () => MoveDestination(1)));
@@ -329,7 +337,8 @@ namespace FolderTools.App
             _remoteEngine.SelectedIndexChanged += (s, e) => ChangeRemoteEngine();
             buttons.Controls.Add(_remoteEngine);
             buttons.Controls.Add(MakeButton("Установить / обновить", InstallRemoteEngine));
-            buttons.Controls.Add(MakeButton("Облачные remote-ы…", ManageCloudRemotes));
+            buttons.Controls.Add(MakeButton("Облачные remote-ы…", () => ManageCloudRemotes()));
+            buttons.Controls.Add(MakeButton("Обновить облачные подключения", RefreshCloudRemoteProfiles));
             buttons.Controls.Add(MakeButton("Проверить настроенные", TestConfiguredRemoteBackends));
             _remoteEngineStatus.AutoSize = true;
             _remoteEngineStatus.Margin = new Padding(3, 7, 0, 0);
@@ -340,10 +349,10 @@ namespace FolderTools.App
                 Dock = DockStyle.Top,
                 AutoSize = false,
                 Height = 82,
-                Text = "Здесь собраны отдельные SFTP-подключения получателей. Настройки пароля " +
-                       "и удалённой папки открываются двойным щелчком или кнопкой «Изменить».\r\n" +
-                       "Облачные remote-ы добавляются, редактируются и проверяются кнопкой «Облачные remote-ы…». " +
-                       "Выбранный движок: " + _working.RemoteEngine + "; конфиги rclone и bclone раздельные. " +
+                Text = "Здесь собраны отдельные SFTP-получатели и профили облачных подключений. Выберите профиль и используйте кнопки ниже; " +
+                       "облачные профили создаются/редактируются через «Облачные remote-ы…», а подпапку назначения выбирайте кнопкой «Добавить облачную папку…».\r\n" +
+                       "Для зашифрованного конфига используйте «Обновить облачные подключения». Выбранный движок: " + _working.RemoteEngine +
+                       "; конфиги rclone и bclone раздельные. " +
                        "bclone — неофициальный форк, его дополнительные backend-ы могут быть недоступны в rclone.",
                 ForeColor = Color.FromArgb(70, 70, 70)
             };
@@ -416,27 +425,60 @@ namespace FolderTools.App
 
         private string? AskRemoteConfigPassword()
         {
-            string engineName = SelectedRemoteEngine == RemoteEngine.Rclone ? "rclone" : "bclone";
+            return AskRemoteConfigPassword(SelectedRemoteEngine);
+        }
+
+        private string? AskRemoteConfigPassword(RemoteEngine engine)
+        {
+            string engineName = engine == RemoteEngine.Rclone ? "rclone" : "bclone";
             using (var form = new RemoteConfigPasswordForm(engineName))
             {
                 return form.ShowDialog(this) == DialogResult.OK ? form.Password : null;
             }
         }
 
-        private void ManageCloudRemotes()
+        private void ManageCloudRemotes(string? preferredRemoteName = null)
         {
             string? password = AskRemoteConfigPassword();
             if (password == null) return;
             try
             {
-                using (var form = new CloudRemoteManagerForm(SelectedRemoteEngine, password))
+                RemoteEngine engine = SelectedRemoteEngine;
+                using (var form = new CloudRemoteManagerForm(engine, password, preferredRemoteName))
                     form.ShowDialog(this);
+                SetCloudRemoteProfiles(engine, password);
             }
             catch (Exception ex)
             {
                 MessageBox.Show(this, "Не удалось открыть управление облачными remote-ами:\r\n" + ex.Message,
                     "FolderTools — Remote", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+        }
+
+        private void RefreshCloudRemoteProfiles()
+        {
+            RemoteEngine engine = SelectedRemoteEngine;
+            string? password = AskRemoteConfigPassword(engine);
+            if (password == null) return;
+            try
+            {
+                SetCloudRemoteProfiles(engine, password);
+                MessageBox.Show(this, "Список облачных подключений обновлён. Профили отображаются на вкладке Remote и доступны при добавлении облачной папки назначения.",
+                    "FolderTools — Remote", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                ErrorDialog.Show(this, ex.Message, "Не удалось обновить список cloud-подключений");
+            }
+        }
+
+        private void SetCloudRemoteProfiles(RemoteEngine engine, string? password)
+        {
+            IReadOnlyList<string> names = RcloneBackendManager.GetConfiguredRemoteNames(engine, password);
+            _cloudRemoteProfiles.RemoveAll(item => item.Engine == engine);
+            foreach (string name in names)
+                _cloudRemoteProfiles.Add(new CloudRemoteProfileItem(engine, name));
+            LoadRemoteConnections();
         }
 
         private void TestConfiguredRemoteBackends()
@@ -1014,28 +1056,34 @@ namespace FolderTools.App
 
         private void LoadRemoteConnections()
         {
-            int selected = _remoteConnections.SelectedIndex;
+            RemoteListEntry? selected = _remoteConnections.SelectedItem as RemoteListEntry;
+            string? selectedKey = selected?.Key;
             _remoteConnections.Items.Clear();
             foreach (Destination destination in _working.Destinations.Where(d => d.Type == DestinationType.Sftp))
-            {
-                string host = destination.SftpHost ?? string.Empty;
-                string endpoint = host + (destination.SftpPort == 22 ? string.Empty : ":" + destination.SftpPort);
-                _remoteConnections.Items.Add(destination.DisplayName + " — " + endpoint + (destination.SftpRemotePath ?? string.Empty));
-            }
-
+                _remoteConnections.Items.Add(new RemoteListEntry(destination, null));
+            foreach (CloudRemoteProfileItem profile in _cloudRemoteProfiles.OrderBy(item => item.Engine).ThenBy(item => item.Name, StringComparer.OrdinalIgnoreCase))
+                _remoteConnections.Items.Add(new RemoteListEntry(null, profile));
             if (_remoteConnections.Items.Count > 0)
             {
-                _remoteConnections.SelectedIndex = Math.Min(Math.Max(selected, 0), _remoteConnections.Items.Count - 1);
+                int index = -1;
+                for (int i = 0; selectedKey != null && i < _remoteConnections.Items.Count; i++)
+                    if (((RemoteListEntry)_remoteConnections.Items[i]).Key == selectedKey) { index = i; break; }
+                _remoteConnections.SelectedIndex = index >= 0 ? index : 0;
             }
         }
 
         private Destination? SelectedRemoteConnection()
         {
-            Destination[] connections = _working.Destinations
-                .Where(d => d.Type == DestinationType.Sftp)
-                .ToArray();
-            int index = _remoteConnections.SelectedIndex;
-            return index >= 0 && index < connections.Length ? connections[index] : null;
+            return (_remoteConnections.SelectedItem as RemoteListEntry)?.SftpDestination;
+        }
+
+        private void LoadUnencryptedCloudProfiles()
+        {
+            foreach (RemoteEngine engine in new[] { RemoteEngine.Rclone, RemoteEngine.Bclone })
+            {
+                try { SetCloudRemoteProfiles(engine, null); }
+                catch (Exception) { /* encrypted/missing config: explicit refresh asks for its password */ }
+            }
         }
 
         private bool HasPortableSftpCredentials => _working.Destinations.Any(d =>
@@ -1043,6 +1091,13 @@ namespace FolderTools.App
 
         private void EditRemoteConnection()
         {
+            RemoteListEntry? entry = _remoteConnections.SelectedItem as RemoteListEntry;
+            if (entry?.CloudProfile != null)
+            {
+                _remoteEngine.SelectedIndex = entry.CloudProfile.Engine == RemoteEngine.Bclone ? 1 : 0;
+                ManageCloudRemotes(entry.CloudProfile.Name);
+                return;
+            }
             Destination? destination = SelectedRemoteConnection();
             if (destination == null)
             {
@@ -1061,6 +1116,13 @@ namespace FolderTools.App
 
         private void RemoveRemoteConnection()
         {
+            RemoteListEntry? entry = _remoteConnections.SelectedItem as RemoteListEntry;
+            if (entry?.CloudProfile != null)
+            {
+                _remoteEngine.SelectedIndex = entry.CloudProfile.Engine == RemoteEngine.Bclone ? 1 : 0;
+                ManageCloudRemotes(entry.CloudProfile.Name);
+                return;
+            }
             Destination? destination = SelectedRemoteConnection();
             if (destination == null)
             {
@@ -1080,6 +1142,12 @@ namespace FolderTools.App
 
         private void TestRemoteConnection()
         {
+            RemoteListEntry? entry = _remoteConnections.SelectedItem as RemoteListEntry;
+            if (entry?.CloudProfile != null)
+            {
+                TestCloudRemoteProfile(entry.CloudProfile);
+                return;
+            }
             Destination? destination = SelectedRemoteConnection();
             if (destination == null)
             {
@@ -1093,6 +1161,23 @@ namespace FolderTools.App
                 form.RunConnectionTestFromManager();
             }
             LoadDestinations();
+        }
+
+        private void TestCloudRemoteProfile(CloudRemoteProfileItem profile)
+        {
+            string? password = AskRemoteConfigPassword(profile.Engine);
+            if (password == null) return;
+            try
+            {
+                UseWaitCursor = true;
+                RemoteTestResult result = RcloneBackendManager.TestRemote(profile.Engine, profile.Name, password);
+                ErrorDialog.Show(this, result.Message, "Проверка " + profile.Name);
+            }
+            catch (Exception ex)
+            {
+                ErrorDialog.Show(this, ex.Message, "Ошибка проверки cloud remote");
+            }
+            finally { UseWaitCursor = false; }
         }
 
         private string? CategoryName(string? categoryId)
@@ -1179,11 +1264,14 @@ namespace FolderTools.App
 
             _name.Text = destination.Name;
             bool isSftp = destination.Type == DestinationType.Sftp;
-            _path.ReadOnly = isSftp;
+            bool isCloud = destination.Type == DestinationType.Cloud;
+            _path.ReadOnly = isSftp || isCloud;
             _browseFolder.Enabled = true;
             _path.Text = isSftp
                 ? "sftp://" + (destination.SftpHost ?? string.Empty) + ":" + destination.SftpPort + (destination.SftpRemotePath ?? string.Empty)
-                : destination.Path;
+                : isCloud
+                    ? (destination.CloudEngine ?? "rclone") + "://" + (destination.CloudRemoteName ?? string.Empty) + ":" + (destination.CloudPath ?? string.Empty)
+                    : destination.Path;
             ShowDestinationIcon(destination.IconPath);
             _patterns.Items.Clear();
             foreach (string pattern in destination.Patterns)
@@ -1482,6 +1570,24 @@ namespace FolderTools.App
         private void BrowseSelectedDestination()
         {
             Destination? destination = Selected;
+            if (destination?.Type == DestinationType.Cloud)
+            {
+                RemoteEngine engine = string.Equals(destination.CloudEngine, "bclone", StringComparison.OrdinalIgnoreCase)
+                    ? RemoteEngine.Bclone : RemoteEngine.Rclone;
+                string? password = AskRemoteConfigPassword(engine);
+                if (password == null) return;
+                using (var form = new CloudDestinationForm(engine, password, destination))
+                {
+                    if (form.ShowDialog(this) == DialogResult.OK)
+                    {
+                        int selectedIndex = _destinations.SelectedIndex;
+                        _working.Destinations[selectedIndex] = form.Result;
+                        LoadDestinations();
+                        _destinations.SelectedIndex = selectedIndex;
+                    }
+                }
+                return;
+            }
             if (destination == null || destination.Type != DestinationType.Sftp)
             {
                 BrowseFolder();
@@ -1495,6 +1601,25 @@ namespace FolderTools.App
                     LoadDestinations();
                 }
             }
+        }
+
+        private void AddCloudDestination()
+        {
+            RemoteEngine engine = SelectedRemoteEngine;
+            string? password = AskRemoteConfigPassword(engine);
+            if (password == null) return;
+            using (var form = new CloudDestinationForm(engine, password, null))
+            {
+                if (form.ShowDialog(this) != DialogResult.OK) return;
+                _working.Destinations.Add(form.Result);
+                LoadDestinations();
+                _destinations.SelectedIndex = _working.Destinations.Count - 1;
+            }
+        }
+
+        private void EditCloudDestination()
+        {
+            BrowseSelectedDestination();
         }
 
         private void BrowseFolder()
@@ -1552,14 +1677,49 @@ namespace FolderTools.App
             UpdateHint();
         }
 
+        private sealed class CloudRemoteProfileItem
+        {
+            public CloudRemoteProfileItem(RemoteEngine engine, string name) { Engine = engine; Name = name; }
+            public RemoteEngine Engine { get; }
+            public string Name { get; }
+        }
+
+        private sealed class RemoteListEntry
+        {
+            public RemoteListEntry(Destination? sftpDestination, CloudRemoteProfileItem? cloudProfile)
+            {
+                SftpDestination = sftpDestination;
+                CloudProfile = cloudProfile;
+            }
+            public Destination? SftpDestination { get; }
+            public CloudRemoteProfileItem? CloudProfile { get; }
+            public string Key => SftpDestination != null ? "sftp:" + SftpDestination.Id
+                : "cloud:" + CloudProfile!.Engine + ":" + CloudProfile.Name;
+            public override string ToString()
+            {
+                if (SftpDestination != null)
+                {
+                    string host = SftpDestination.SftpHost ?? string.Empty;
+                    string endpoint = host + (SftpDestination.SftpPort == 22 ? string.Empty : ":" + SftpDestination.SftpPort);
+                    return "SFTP · " + SftpDestination.DisplayName + " — " + endpoint + (SftpDestination.SftpRemotePath ?? string.Empty);
+                }
+                return (CloudProfile!.Engine == RemoteEngine.Rclone ? "rclone" : "bclone") + " · " + CloudProfile.Name + " (облачный профиль)";
+            }
+        }
+
         private void SaveAndClose()
         {
             foreach (Destination destination in _working.Destinations)
             {
-                if (string.IsNullOrWhiteSpace(destination.EffectivePath))
+                bool missingPath = destination.Type == DestinationType.Cloud
+                    ? string.IsNullOrWhiteSpace(destination.CloudRemoteName)
+                    : string.IsNullOrWhiteSpace(destination.EffectivePath);
+                if (missingPath)
                 {
                     MessageBox.Show(
-                        "У папки «" + destination.DisplayName + "» не указан путь.",
+                        destination.Type == DestinationType.Cloud
+                            ? "У облачной папки «" + destination.DisplayName + "» не выбрано подключение."
+                            : "У папки «" + destination.DisplayName + "» не указан путь.",
                         "FolderTools",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Warning);

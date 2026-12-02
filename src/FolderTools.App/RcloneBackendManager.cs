@@ -294,6 +294,35 @@ namespace FolderTools.App
                 .ToArray();
         }
 
+        public static IReadOnlyList<string> ListDirectories(RemoteEngine engine, string remoteName, string path,
+            string? configPassword = null)
+        {
+            string normalizedPath = (path ?? string.Empty).Trim().Trim('/');
+            string target = remoteName + ":" + (normalizedPath.Length == 0 ? string.Empty : "/" + normalizedPath);
+            ProcessResult result = Run(engine, new[] { "lsjson", "--dirs-only", target }, configPassword, true);
+            if (result.ExitCode != 0)
+                throw new InvalidOperationException(FirstLine(result.Error.Length == 0 ? result.Output : result.Error));
+            try
+            {
+                var serializer = new JavaScriptSerializer { MaxJsonLength = MaxCaptureBytes };
+                object? parsed = serializer.DeserializeObject(result.Output);
+                if (!(parsed is object[] items))
+                    throw new InvalidDataException("Движок вернул неожиданный список каталогов.");
+                return items.OfType<IDictionary<string, object>>()
+                    .Where(item => ReadJsonBool(item, "IsDir"))
+                    .Select(item => ReadJsonString(item, "Name"))
+                    .Where(name => !string.IsNullOrWhiteSpace(name) && name != "." && name != "..")
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+            }
+            catch (InvalidDataException) { throw; }
+            catch (Exception ex)
+            {
+                throw new InvalidDataException("Не удалось разобрать список каталогов remote: " + ex.Message, ex);
+            }
+        }
+
         public static RemoteConfigStep BeginCreateRemote(RemoteEngine engine, string name, string provider,
             string? configPassword = null, string? configPathOverride = null)
         {

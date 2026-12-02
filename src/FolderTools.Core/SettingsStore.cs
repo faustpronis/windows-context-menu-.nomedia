@@ -183,6 +183,13 @@ namespace FolderTools.Core
                         entry.Add("sftpPasswordEncrypted", destination.SftpPasswordEncrypted);
                     }
                 }
+                else if (destination.Type == DestinationType.Cloud)
+                {
+                    entry.Add("type", "cloud")
+                        .Add("cloudEngine", string.Equals(destination.CloudEngine, "bclone", StringComparison.OrdinalIgnoreCase) ? "bclone" : "rclone")
+                        .Add("cloudRemote", destination.CloudRemoteName ?? string.Empty)
+                        .Add("cloudPath", destination.CloudPath ?? string.Empty);
+                }
 
                 destinations.Add(entry);
             }
@@ -280,7 +287,9 @@ namespace FolderTools.Core
                         IconPath = entry.GetString("icon"),
                         Type = string.Equals(entry.GetString("type"), "sftp", StringComparison.OrdinalIgnoreCase)
                             ? DestinationType.Sftp
-                            : DestinationType.Local,
+                            : string.Equals(entry.GetString("type"), "cloud", StringComparison.OrdinalIgnoreCase)
+                                ? DestinationType.Cloud
+                                : DestinationType.Local,
                         SftpHost = entry.GetString("sftpHost"),
                         SftpPort = entry.GetInt("sftpPort", 22),
                         SftpRemotePath = entry.GetString("sftpRemotePath"),
@@ -291,7 +300,10 @@ namespace FolderTools.Core
                         SftpChmodExtensions = ReadStringArray(entry.GetArray("sftpChmodExtensions")),
                         SftpChmodMode = entry.GetString("sftpChmodMode") ?? "0644",
                         SftpUsername = entry.GetString("sftpUsername"),
-                        SftpPasswordEncrypted = entry.GetString("sftpPasswordEncrypted")
+                        SftpPasswordEncrypted = entry.GetString("sftpPasswordEncrypted"),
+                        CloudEngine = entry.GetString("cloudEngine"),
+                        CloudRemoteName = entry.GetString("cloudRemote"),
+                        CloudPath = entry.GetString("cloudPath")
                     };
                     settings.Destinations.Add(destination);
                 }

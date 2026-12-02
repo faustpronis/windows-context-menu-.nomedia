@@ -14,7 +14,8 @@ namespace FolderTools.Core
     public enum DestinationType
     {
         Local,
-        Sftp
+        Sftp,
+        Cloud
     }
 
     /// <summary>An additional SFTP address for the same destination and credentials.</summary>
@@ -120,10 +121,13 @@ namespace FolderTools.Core
         public string? SftpUsername { get; set; }
         /// <summary>Authenticated, master-password-encrypted portable SFTP password payload.</summary>
         public string? SftpPasswordEncrypted { get; set; }
+        public string? CloudEngine { get; set; }
+        public string? CloudRemoteName { get; set; }
+        public string? CloudPath { get; set; }
 
         public string EffectivePath => Type == DestinationType.Sftp
             ? (SftpRemotePath ?? string.Empty)
-            : (Path ?? string.Empty);
+            : Type == DestinationType.Cloud ? (CloudPath ?? string.Empty) : (Path ?? string.Empty);
 
         /// <summary>Extension patterns such as "*.txt" or "photo!.jpg".</summary>
         public List<string> Patterns { get; set; }
@@ -173,7 +177,10 @@ namespace FolderTools.Core
                 SftpChmodExtensions = new List<string>(SftpChmodExtensions ?? new List<string>()),
                 SftpChmodMode = SftpChmodMode,
                 SftpUsername = SftpUsername,
-                SftpPasswordEncrypted = SftpPasswordEncrypted
+                SftpPasswordEncrypted = SftpPasswordEncrypted,
+                CloudEngine = CloudEngine,
+                CloudRemoteName = CloudRemoteName,
+                CloudPath = CloudPath
             };
         }
     }
@@ -235,7 +242,9 @@ namespace FolderTools.Core
 
         public IReadOnlyList<Destination> EnabledDestinations()
         {
-            return Destinations.Where(d => d.IsEnabled && !string.IsNullOrWhiteSpace(d.EffectivePath)).ToList();
+            // Cloud targets are configured and browsable, but aren't yet registered
+            // as Explorer transfer verbs until cloud transfer semantics are supported.
+            return Destinations.Where(d => d.Type != DestinationType.Cloud && d.IsEnabled && !string.IsNullOrWhiteSpace(d.EffectivePath)).ToList();
         }
     }
 }

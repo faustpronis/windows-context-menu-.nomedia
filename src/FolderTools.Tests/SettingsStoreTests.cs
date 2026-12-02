@@ -74,6 +74,49 @@ namespace FolderTools.Tests
         }
 
         [Fact]
+        public void RoundTrip_KeepsCloudDestinationEngineRemoteAndNestedPath()
+        {
+            var settings = new FolderToolsSettings();
+            settings.Destinations.Add(new Destination("cloud-1", "Mega архив", string.Empty, new[] { "*.zip" })
+            {
+                Type = DestinationType.Cloud,
+                CloudEngine = "rclone",
+                CloudRemoteName = "mega",
+                CloudPath = "Backups/2026"
+            });
+
+            string json = SettingsStore.ToJson(settings).ToJson();
+            Destination destination = Assert.Single(SettingsStore.FromJson(JsonNode.Parse(json) as JsonObject).Destinations);
+
+            Assert.Equal(DestinationType.Cloud, destination.Type);
+            Assert.Equal("rclone", destination.CloudEngine);
+            Assert.Equal("mega", destination.CloudRemoteName);
+            Assert.Equal("Backups/2026", destination.CloudPath);
+            Assert.Equal("Backups/2026", destination.EffectivePath);
+            Assert.DoesNotContain("C:\\", json);
+        }
+
+        [Fact]
+        public void CloudDestinationAtRemoteRoot_RoundTripsWithEmptyRelativePath()
+        {
+            var destination = new Destination("cloud-root", "Mega", string.Empty, new[] { "*.zip" })
+            {
+                Type = DestinationType.Cloud,
+                CloudEngine = "rclone",
+                CloudRemoteName = "mega",
+                CloudPath = string.Empty
+            };
+
+            Destination restored = Assert.Single(SettingsStore.FromJson(SettingsStore.ToJson(new FolderToolsSettings
+            {
+                Destinations = new List<Destination> { destination }
+            })).Destinations);
+
+            Assert.Equal("mega", restored.CloudRemoteName);
+            Assert.Equal(string.Empty, restored.EffectivePath);
+        }
+
+        [Fact]
         public void RoundTrip_KeepsSftpStartPathAndBookmarkMetadataPresets()
         {
             var settings = new FolderToolsSettings();
@@ -339,6 +382,21 @@ namespace FolderTools.Tests
             settings.Destinations.Add(new Destination("d3", "C", "  ", new[] { "*.txt" }));
 
             Assert.Single(settings.EnabledDestinations());
+        }
+
+        [Fact]
+        public void EnabledDestinations_NeverRegistersCloudAsLocalTransferTarget()
+        {
+            var settings = new FolderToolsSettings();
+            settings.Destinations.Add(new Destination("cloud", "Mega", string.Empty, new[] { "*.zip" })
+            {
+                Type = DestinationType.Cloud,
+                CloudEngine = "rclone",
+                CloudRemoteName = "mega",
+                CloudPath = "archive"
+            });
+
+            Assert.Empty(settings.EnabledDestinations());
         }
 
         [Fact]

@@ -147,6 +147,17 @@ namespace FolderTools.App
             Destination? destination = settings.Destinations
                 .FirstOrDefault(d => string.Equals(d.Id, command.Folder, StringComparison.OrdinalIgnoreCase));
 
+            if (destination?.Type == DestinationType.Cloud)
+            {
+                ShowError("Облачное назначение «" + destination.DisplayName + "» сохранено, но передача через rclone/bclone пока не реализована. Файл не отправлен и не обрабатывался как локальный путь.");
+                return 3;
+            }
+            if (destination == null)
+            {
+                ShowError("Выбранное назначение не найдено в настройках.");
+                return 3;
+            }
+
             string? rejection = TransferRequestValidator.Validate(
                 destination,
                 command.Items,
