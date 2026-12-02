@@ -242,9 +242,11 @@ namespace FolderTools.Core
 
         public IReadOnlyList<Destination> EnabledDestinations()
         {
-            // Cloud targets are configured and browsable, but aren't yet registered
-            // as Explorer transfer verbs until cloud transfer semantics are supported.
-            return Destinations.Where(d => d.Type != DestinationType.Cloud && d.IsEnabled && !string.IsNullOrWhiteSpace(d.EffectivePath)).ToList();
+            return Destinations.Where(d => d.IsEnabled &&
+                (d.Type == DestinationType.Cloud
+                    ? !string.IsNullOrWhiteSpace(d.CloudRemoteName) &&
+                      (string.Equals(d.CloudEngine, "rclone", StringComparison.OrdinalIgnoreCase) || string.Equals(d.CloudEngine, "bclone", StringComparison.OrdinalIgnoreCase))
+                    : !string.IsNullOrWhiteSpace(d.EffectivePath))).ToList();
         }
     }
 }

@@ -385,7 +385,7 @@ namespace FolderTools.Tests
         }
 
         [Fact]
-        public void EnabledDestinations_NeverRegistersCloudAsLocalTransferTarget()
+        public void EnabledDestinations_IncludesConfiguredCloudTransferTarget()
         {
             var settings = new FolderToolsSettings();
             settings.Destinations.Add(new Destination("cloud", "Mega", string.Empty, new[] { "*.zip" })
@@ -396,7 +396,8 @@ namespace FolderTools.Tests
                 CloudPath = "archive"
             });
 
-            Assert.Empty(settings.EnabledDestinations());
+            var enabled = Assert.Single(settings.EnabledDestinations());
+            Assert.Equal(DestinationType.Cloud, enabled.Type);
         }
 
         [Fact]

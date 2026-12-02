@@ -23,10 +23,10 @@ namespace FolderTools.App
         private double _bytesPerSecond;
         private bool _finished;
 
-        public SftpTransferProgressForm(Func<Action<SftpTransferProgress>, CancellationToken, SftpTransferResult> operation)
+        public SftpTransferProgressForm(Func<Action<SftpTransferProgress>, CancellationToken, SftpTransferResult> operation, string title = "SFTP — передача файлов")
         {
             _operation = operation ?? throw new ArgumentNullException(nameof(operation));
-            Text = "SFTP — передача файлов";
+            Text = title;
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MinimizeBox = false;
@@ -209,7 +209,7 @@ namespace FolderTools.App
 
             _cancel.Enabled = false;
             _cancel.Text = "Отмена…";
-            _status.Text = "Останавливаем передачу и удаляем временный файл…";
+            _status.Text = "Останавливаем передачу…";
             _cancellation.Cancel();
         }
 

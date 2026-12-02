@@ -7,6 +7,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using FolderTools.Core;
@@ -563,6 +564,59 @@ namespace FolderTools.App
             }
 
             return remotes.Select(remote => TestRemote(engine, remote, configPassword)).ToArray();
+        }
+
+        internal static TransferProcessResult RunTransferCommand(RemoteEngine engine, IEnumerable<string> arguments,
+            string? configPassword, Action<string>? outputLine, CancellationToken cancellationToken)
+        {
+            string executable = ExecutablePath(engine);
+            if (!File.Exists(executable)) throw new FileNotFoundException("Не установлен выбранный движок: " + executable, executable);
+            Directory.CreateDirectory(ConfigDirectory);
+            var args = new List<string> { "--config", Quote(ConfigPath(engine)) };
+            args.AddRange(arguments.Select(Quote));
+            var start = new ProcessStartInfo
+            {
+                FileName = executable, Arguments = string.Join(" ", args), UseShellExecute = false,
+                CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+                WorkingDirectory = RuntimeDirectory
+            };
+            if (!string.IsNullOrEmpty(configPassword)) start.EnvironmentVariables["RCLONE_CONFIG_PASS"] = configPassword;
+            using (var process = Process.Start(start) ?? throw new InvalidOperationException("Не удалось запустить " + executable))
+            {
+                var stdout = new StringBuilder();
+                var stderr = new StringBuilder();
+                process.OutputDataReceived += (s, e) => { if (e.Data != null) AppendLine(stdout, e.Data, outputLine); };
+                process.ErrorDataReceived += (s, e) => { if (e.Data != null) AppendLine(stderr, e.Data, outputLine); };
+                process.BeginOutputReadLine(); process.BeginErrorReadLine();
+                bool cancelled = false;
+                while (!process.WaitForExit(150))
+                {
+                    if (!cancellationToken.IsCancellationRequested) continue;
+                    cancelled = true;
+                    try { process.Kill(); } catch (InvalidOperationException) { }
+                    try { process.WaitForExit(5000); } catch (InvalidOperationException) { }
+                    break;
+                }
+                process.WaitForExit();
+                return new TransferProcessResult(process.ExitCode, stdout.ToString(), stderr.ToString(), cancelled);
+            }
+        }
+
+        private static void AppendLine(StringBuilder buffer, string line, Action<string>? callback)
+        {
+            lock (buffer) { if (buffer.Length < MaxCaptureBytes) buffer.AppendLine(line.Length > 4096 ? line.Substring(0, 4096) : line); }
+            try { callback?.Invoke(line); } catch { }
+        }
+
+        internal sealed class TransferProcessResult
+        {
+            public TransferProcessResult(int exitCode, string output, string error, bool cancelled)
+            { ExitCode = exitCode; Output = output; Error = error; Cancelled = cancelled; }
+            public int ExitCode { get; }
+            public string Output { get; }
+            public string Error { get; }
+            public bool Cancelled { get; }
         }
 
         private static ProcessResult Run(RemoteEngine engine, IEnumerable<string> arguments, string? configPassword,

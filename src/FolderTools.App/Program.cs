@@ -146,12 +146,6 @@ namespace FolderTools.App
             FolderToolsSettings settings = ContextMenuInstaller.LoadSettings();
             Destination? destination = settings.Destinations
                 .FirstOrDefault(d => string.Equals(d.Id, command.Folder, StringComparison.OrdinalIgnoreCase));
-
-            if (destination?.Type == DestinationType.Cloud)
-            {
-                ShowError("Облачное назначение «" + destination.DisplayName + "» сохранено, но передача через rclone/bclone пока не реализована. Файл не отправлен и не обрабатывался как локальный путь.");
-                return 3;
-            }
             if (destination == null)
             {
                 ShowError("Выбранное назначение не найдено в настройках.");
@@ -167,6 +161,11 @@ namespace FolderTools.App
             {
                 ShowError(rejection);
                 return 3;
+            }
+
+            if (destination.Type == DestinationType.Cloud)
+            {
+                return RunCloudTransfer(action, destination, command.Items);
             }
 
             if (destination.Type == DestinationType.Sftp)
@@ -187,6 +186,39 @@ namespace FolderTools.App
             }
 
             return 0;
+        }
+
+        private static int RunCloudTransfer(TransferAction action, Destination destination, System.Collections.Generic.IReadOnlyList<string> items)
+        {
+            RemoteEngine engine = string.Equals(destination.CloudEngine, "bclone", StringComparison.OrdinalIgnoreCase) ? RemoteEngine.Bclone : RemoteEngine.Rclone;
+            using (var passwordPrompt = new RemoteConfigPasswordForm(engine == RemoteEngine.Rclone ? "rclone" : "bclone"))
+            {
+                if (passwordPrompt.ShowDialog() != DialogResult.OK) return 0;
+                if (!CloudTransferOptionsForm.TryShow(null, SftpConflictPolicy.SkipExisting, out SftpConflictPolicy conflict)) return 0;
+                string password = passwordPrompt.Password;
+                try
+                {
+                    var service = new CloudTransferService();
+                    SftpTransferProgressForm dialog = null!;
+                    using (dialog = new SftpTransferProgressForm((progress, token) => service.Transfer(destination, action, items, password, conflict, progress, token), "Облако — передача файлов"))
+                    {
+                        dialog.ShowDialog();
+                    }
+                    if (dialog.Failure != null)
+                    {
+                        ShowError("Ошибка облачной передачи через " + (engine == RemoteEngine.Rclone ? "rclone" : "bclone") + ":\n\n" + dialog.Failure.Message);
+                        return 4;
+                    }
+                    SftpTransferResult result = dialog.Result ?? new SftpTransferResult(Array.Empty<string>(), new[] { "Передача не вернула результат." }, false, 0);
+                    ShowTransferResult(result, destination, action, engine == RemoteEngine.Rclone ? "rclone" : "bclone");
+                    return result.HasErrors ? 4 : result.Cancelled ? 6 : 0;
+                }
+                catch (Exception ex)
+                {
+                    ShowError("Ошибка облачной передачи в «" + destination.DisplayName + "»:\n\n" + ex.Message);
+                    return 4;
+                }
+            }
         }
 
         private static int RunSftpTransfer(
@@ -346,8 +378,13 @@ namespace FolderTools.App
 
         private static void ShowSftpTransferResult(SftpTransferResult result, Destination destination, TransferAction action)
         {
+            ShowTransferResult(result, destination, action, "SFTP");
+        }
+
+        private static void ShowTransferResult(SftpTransferResult result, Destination destination, TransferAction action, string provider)
+        {
             string state = result.Cancelled ? "отменена" : result.HasErrors ? "завершена с ошибками" : "завершена успешно";
-            string title = action == TransferAction.Copy ? "SFTP-копирование" : "SFTP-перемещение";
+            string title = provider + (action == TransferAction.Copy ? "-копирование" : "-перемещение");
             string text = "Передача в «" + destination.DisplayName + "» " + state + ".\n\n" +
                           "Успешно: " + result.Completed.Count + "\n" +
                           "Пропущено: " + result.Skipped.Count + "\n" +

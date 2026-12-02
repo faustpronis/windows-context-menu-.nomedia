@@ -52,6 +52,20 @@ namespace FolderTools.Tests
         }
 
         [Fact]
+        public void Validate_AcceptsCloudDestinationAtRemoteRoot()
+        {
+            var destination = new Destination("cloud", "Mega", string.Empty, new[] { "*.txt" })
+            {
+                Type = DestinationType.Cloud,
+                CloudEngine = "rclone",
+                CloudRemoteName = "mega",
+                CloudPath = string.Empty
+            };
+
+            Assert.Null(TransferRequestValidator.Validate(destination, new[] { @"C:\a.txt" }));
+        }
+
+        [Fact]
         public void Validate_ReportsEmptySelection()
         {
             Assert.NotNull(TransferRequestValidator.Validate(Make("*.txt"), new string[0]));
