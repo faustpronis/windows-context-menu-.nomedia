@@ -1344,7 +1344,9 @@ namespace FolderTools.App
             menu.Items.Add("Локальную папку", null, (s, e) => AddLocalDestination());
             menu.Items.Add("SFTP-папку", null, (s, e) => AddSftpDestination());
             menu.Items.Add("Облачную папку", null, (s, e) => AddCloudDestination());
-            menu.Closed += (s, e) => menu.Dispose();
+            // WinForms still reparents the drop-down window after raising Closed for
+            // an item click. Disposing synchronously here causes ObjectDisposedException.
+            menu.Closed += (s, e) => BeginInvoke(new Action(menu.Dispose));
             menu.Show(Cursor.Position);
         }
 

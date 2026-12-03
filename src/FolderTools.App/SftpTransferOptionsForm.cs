@@ -41,7 +41,7 @@ namespace FolderTools.App
             _preset.SelectedIndexChanged += (s, e) => ApplyPreset();
             Add(layout, 1, "Закладка-пресет:", _preset);
 
-            _inheritPermissions.Text = "Права как у принимающей папки";
+            _inheritPermissions.Text = "Следовать разрешениям папки назначения";
             _inheritPermissions.AutoSize = true;
             _inheritPermissions.Enabled = parent != null && parent.HasPermissionBits;
             _inheritPermissions.Checked = parent != null && parent.HasPermissionBits;
