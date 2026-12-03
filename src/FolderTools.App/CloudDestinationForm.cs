@@ -11,7 +11,9 @@ namespace FolderTools.App
         private readonly RemoteEngine _engine;
         private readonly string? _configPassword;
         private readonly Destination _destination;
+        private readonly bool _selectionOnly;
         private readonly ComboBox _remotes = new ComboBox();
+        private readonly Label _nameLabel = new Label { Text = "Название:", AutoSize = true, Anchor = AnchorStyles.Left };
         private readonly TextBox _name = new TextBox();
         private readonly TextBox _path = new TextBox();
         private readonly ListBox _folders = new ListBox();
@@ -22,17 +24,18 @@ namespace FolderTools.App
 
         public Destination Result => _destination;
 
-        public CloudDestinationForm(RemoteEngine engine, string? configPassword, Destination? existing)
+        public CloudDestinationForm(RemoteEngine engine, string? configPassword, Destination? existing, bool selectionOnly = false)
         {
             _engine = engine;
             _configPassword = configPassword;
+            _selectionOnly = selectionOnly;
             _destination = existing?.Clone() ?? new Destination
             {
                 Name = "Новая облачная папка",
                 Path = string.Empty,
                 Patterns = new System.Collections.Generic.List<string>()
             };
-            Text = existing == null ? "Добавить папку облачного remote" : "Изменить облачную папку назначения";
+            Text = selectionOnly ? "Выбрать папку облачного remote" : existing == null ? "Добавить папку облачного remote" : "Изменить облачную папку назначения";
             StartPosition = FormStartPosition.CenterParent;
             MinimizeBox = false;
             MaximizeBox = false;
@@ -57,8 +60,11 @@ namespace FolderTools.App
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
 
-            layout.Controls.Add(new Label { Text = "Название:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
+            if (selectionOnly) layout.RowStyles[0].Height = 0;
+            _nameLabel.Visible = !selectionOnly;
+            layout.Controls.Add(_nameLabel, 0, 0);
             _name.Dock = DockStyle.Fill;
+            _name.Visible = !selectionOnly;
             _name.Text = _destination.Name;
             layout.Controls.Add(_name, 1, 0);
 
@@ -103,7 +109,7 @@ namespace FolderTools.App
                 WrapContents = false
             };
             var cancel = new Button { Text = "Отмена", Width = 90, Height = 28, DialogResult = DialogResult.Cancel };
-            var save = new Button { Text = "Сохранить", Width = 100, Height = 28 };
+            var save = new Button { Text = selectionOnly ? "Выбрать" : "Сохранить", Width = 100, Height = 28 };
             save.Click += (sender, args) => SaveDestination();
             var up = new Button { Text = "Вверх", Width = 80, Height = 28 };
             up.Click += (sender, args) => GoUp();
@@ -178,7 +184,11 @@ namespace FolderTools.App
                 foreach (string folder in RcloneBackendManager.ListDirectories(_engine, _remoteName!, _currentPath, _configPassword))
                     _folders.Items.Add(folder);
                 _path.Text = _currentPath;
-                _status.Text = _folders.Items.Count == 0 ? "В этой папке нет вложенных каталогов." : "Дважды щёлкните папку, чтобы открыть её; текущую папку можно сохранить как назначение.";
+                _status.Text = _folders.Items.Count == 0
+                    ? "В этой папке нет вложенных каталогов."
+                    : _selectionOnly
+                        ? "Дважды щёлкните папку, чтобы открыть её; текущую папку можно выбрать."
+                        : "Дважды щёлкните папку, чтобы открыть её; текущую папку можно сохранить как назначение.";
             }
             catch (Exception ex)
             {
@@ -207,7 +217,7 @@ namespace FolderTools.App
         private void SaveDestination()
         {
             string name = _name.Text.Trim();
-            if (name.Length == 0)
+            if (!_selectionOnly && name.Length == 0)
             {
                 MessageBox.Show(this, "Укажите название папки назначения.", "FolderTools", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 _name.Focus();
@@ -218,7 +228,7 @@ namespace FolderTools.App
                 MessageBox.Show(this, "Сначала создайте или выберите подключение на вкладке Remote.", "FolderTools", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-            _destination.Name = name;
+            if (!_selectionOnly) _destination.Name = name;
             _destination.Type = DestinationType.Cloud;
             _destination.Path = string.Empty;
             _destination.CloudEngine = _engine == RemoteEngine.Rclone ? "rclone" : "bclone";

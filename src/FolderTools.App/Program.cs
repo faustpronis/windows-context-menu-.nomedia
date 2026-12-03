@@ -195,29 +195,39 @@ namespace FolderTools.App
             {
                 if (passwordPrompt.ShowDialog() != DialogResult.OK) return 0;
                 if (!CloudTransferOptionsForm.TryShow(null, SftpConflictPolicy.SkipExisting, out SftpConflictPolicy conflict)) return 0;
-                string password = passwordPrompt.Password;
-                try
+                return RunCloudTransferWithPassword(action, destination, items, passwordPrompt.Password, engine, conflict);
+            }
+        }
+
+        private static int RunCloudTransferWithPassword(
+            TransferAction action,
+            Destination destination,
+            System.Collections.Generic.IReadOnlyList<string> items,
+            string password,
+            RemoteEngine engine,
+            SftpConflictPolicy conflict)
+        {
+            try
+            {
+                var service = new CloudTransferService();
+                SftpTransferProgressForm dialog = null!;
+                using (dialog = new SftpTransferProgressForm((progress, token) => service.Transfer(destination, action, items, password, conflict, progress, token), "Облако — передача файлов"))
                 {
-                    var service = new CloudTransferService();
-                    SftpTransferProgressForm dialog = null!;
-                    using (dialog = new SftpTransferProgressForm((progress, token) => service.Transfer(destination, action, items, password, conflict, progress, token), "Облако — передача файлов"))
-                    {
-                        dialog.ShowDialog();
-                    }
-                    if (dialog.Failure != null)
-                    {
-                        ShowError("Ошибка облачной передачи через " + (engine == RemoteEngine.Rclone ? "rclone" : "bclone") + ":\n\n" + dialog.Failure.Message);
-                        return 4;
-                    }
-                    SftpTransferResult result = dialog.Result ?? new SftpTransferResult(Array.Empty<string>(), new[] { "Передача не вернула результат." }, false, 0);
-                    ShowTransferResult(result, destination, action, engine == RemoteEngine.Rclone ? "rclone" : "bclone");
-                    return result.HasErrors ? 4 : result.Cancelled ? 6 : 0;
+                    dialog.ShowDialog();
                 }
-                catch (Exception ex)
+                if (dialog.Failure != null)
                 {
-                    ShowError("Ошибка облачной передачи в «" + destination.DisplayName + "»:\n\n" + ex.Message);
+                    ShowError("Ошибка облачной передачи через " + (engine == RemoteEngine.Rclone ? "rclone" : "bclone") + ":\n\n" + dialog.Failure.Message);
                     return 4;
                 }
+                SftpTransferResult result = dialog.Result ?? new SftpTransferResult(Array.Empty<string>(), new[] { "Передача не вернула результат." }, false, 0);
+                ShowTransferResult(result, destination, action, engine == RemoteEngine.Rclone ? "rclone" : "bclone");
+                return result.HasErrors ? 4 : result.Cancelled ? 6 : 0;
+            }
+            catch (Exception ex)
+            {
+                ShowError("Ошибка облачной передачи в «" + destination.DisplayName + "»:\n\n" + ex.Message);
+                return 4;
             }
         }
 
@@ -308,15 +318,19 @@ namespace FolderTools.App
         {
             if (string.IsNullOrWhiteSpace(command.Folder) || command.Items.Count == 0)
             {
-                ShowError("Для выбора удалённой папки требуется выбрать SFTP-получателя и хотя бы один локальный объект.");
+                ShowError("Для выбора удалённой папки требуется выбрать получателя и хотя бы один локальный объект.");
                 return 2;
             }
             FolderToolsSettings settings = ContextMenuInstaller.LoadSettings();
             Destination? destination = settings.Destinations.FirstOrDefault(d => string.Equals(d.Id, command.Folder, StringComparison.OrdinalIgnoreCase));
-            if (destination == null || destination.Type != DestinationType.Sftp)
+            if (destination == null || (destination.Type != DestinationType.Sftp && destination.Type != DestinationType.Cloud))
             {
-                ShowError("Выбор папки доступен только для настроенного SFTP-получателя.");
+                ShowError("Выбор папки доступен только для настроенных SFTP- или облачных получателей.");
                 return 3;
+            }
+            if (destination.Type == DestinationType.Cloud)
+            {
+                return RunSelectCloudFolder(destination, command.Items);
             }
             SftpCredentialLookup credentials;
             try { credentials = SftpCredentialStore.GetForUse(destination, settings.MasterPasswordHint, null); }
@@ -352,6 +366,46 @@ namespace FolderTools.App
                 return RunSftpTransfer(choice == DialogResult.Yes ? TransferAction.Copy : TransferAction.Move, transferDestination, settings, command.Items);
             }
             catch (Exception ex) { ShowError("Не удалось открыть удалённый файловый менеджер:\n" + ex.Message); return 4; }
+        }
+
+        private static int RunSelectCloudFolder(
+            Destination destination,
+            System.Collections.Generic.IReadOnlyList<string> items)
+        {
+            RemoteEngine engine = string.Equals(destination.CloudEngine, "bclone", StringComparison.OrdinalIgnoreCase)
+                ? RemoteEngine.Bclone
+                : RemoteEngine.Rclone;
+            using (var passwordPrompt = new RemoteConfigPasswordForm(engine == RemoteEngine.Rclone ? "rclone" : "bclone"))
+            {
+                if (passwordPrompt.ShowDialog() != DialogResult.OK) return 0;
+                string password = passwordPrompt.Password;
+                Destination selectedDestination;
+                using (var browser = new CloudDestinationForm(engine, password, destination, selectionOnly: true))
+                {
+                    if (browser.ShowDialog() != DialogResult.OK) return 0;
+                    selectedDestination = browser.Result;
+                }
+
+                string selectedPath = string.IsNullOrEmpty(selectedDestination.CloudPath)
+                    ? "(корень remote)"
+                    : selectedDestination.CloudPath!;
+                DialogResult choice = MessageBox.Show(
+                    "Выбрана облачная папка:\n" + selectedDestination.CloudRemoteName + ":" + selectedPath +
+                    "\n\nДа — копировать\nНет — переместить\nОтмена — ничего не делать",
+                    "FolderTools — облако",
+                    MessageBoxButtons.YesNoCancel,
+                    MessageBoxIcon.Question);
+                if (choice == DialogResult.Cancel) return 0;
+
+                if (!CloudTransferOptionsForm.TryShow(null, SftpConflictPolicy.SkipExisting, out SftpConflictPolicy conflict)) return 0;
+                return RunCloudTransferWithPassword(
+                    choice == DialogResult.Yes ? TransferAction.Copy : TransferAction.Move,
+                    selectedDestination,
+                    items,
+                    password,
+                    engine,
+                    conflict);
+            }
         }
 
         private static bool ConfirmAndRememberSftpHostKey(

@@ -129,15 +129,17 @@ namespace FolderTools.Core
                     AddSubmenu(entries, MenuLayout.ClassesRoot + @"\FolderTools.FileTools\shell\02moveto", "Переместить в", "FolderTools.FileTools.Move", applicable, TransferAction.Move, exePath, target, settings, true, baseDirectory);
                 }
 
-                List<Destination> sftpDestinations = applicable.Where(d => d.Type == DestinationType.Sftp).ToList();
-                if (sftpDestinations.Count > 0)
+                List<Destination> remoteDestinations = applicable
+                    .Where(d => d.Type == DestinationType.Sftp || d.Type == DestinationType.Cloud)
+                    .ToList();
+                if (remoteDestinations.Count > 0)
                 {
                     string selectRoot = root + @"\ExtendedSubCommandsKey\Shell\05selectfolder";
                     string store = isFiles ? "FolderTools.SelectFolder.Files" : "FolderTools.SelectFolder.Folders";
-                    AddSelectFolderSubmenu(entries, selectRoot, store, sftpDestinations, exePath, target, baseDirectory);
+                    AddSelectFolderSubmenu(entries, selectRoot, store, remoteDestinations, exePath, target, baseDirectory);
                     if (isFiles)
                     {
-                        AddSelectFolderSubmenu(entries, MenuLayout.ClassesRoot + @"\FolderTools.FileTools\shell\03selectfolder", store, sftpDestinations, exePath, target, baseDirectory);
+                        AddSelectFolderSubmenu(entries, MenuLayout.ClassesRoot + @"\FolderTools.FileTools\shell\03selectfolder", store, remoteDestinations, exePath, target, baseDirectory);
                     }
                 }
             }

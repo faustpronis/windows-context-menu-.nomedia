@@ -189,7 +189,7 @@ namespace FolderTools.Tests
         }
 
         [Fact]
-        public void Build_SelectFolderIsAvailableOnlyForSftpDestinations()
+        public void Build_SelectFolderIsAvailableForSftpAndCloudDestinations()
         {
             var sftp = new Destination("remote-1", "Server", string.Empty, new[] { "*.sh" })
             {
@@ -197,9 +197,17 @@ namespace FolderTools.Tests
                 SftpHost = "host.example",
                 SftpRemotePath = "/target"
             };
-            var entries = DestinationMenuLayout.Build(Exe, SettingsWith(sftp));
+            var cloud = new Destination("mega-1", "Mega", string.Empty, new[] { "*.sh" })
+            {
+                Type = DestinationType.Cloud,
+                CloudEngine = "rclone",
+                CloudRemoteName = "mega",
+                CloudPath = "deploy"
+            };
+            var entries = DestinationMenuLayout.Build(Exe, SettingsWith(sftp, cloud));
             Assert.Contains(entries, e => e.Value == "Выбрать папку");
             Assert.Contains(entries, e => e.Value == "\"" + Exe + "\" selectfolder \"remote-1\" \"%1\"");
+            Assert.Contains(entries, e => e.Value == "\"" + Exe + "\" selectfolder \"mega-1\" \"%1\"");
             Assert.DoesNotContain(DestinationMenuLayout.Build(Exe,
                 SettingsWith(new Destination("local", "Local", @"D:\Local", new[] { "*.sh" }))), e => e.Value == "Выбрать папку");
         }
