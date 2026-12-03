@@ -572,7 +572,7 @@ namespace FolderTools.App
             string executable = ExecutablePath(engine);
             if (!File.Exists(executable)) throw new FileNotFoundException("Не установлен выбранный движок: " + executable, executable);
             Directory.CreateDirectory(ConfigDirectory);
-            var args = new List<string> { "--config", Quote(ConfigPath(engine)) };
+            var args = new List<string> { "--config", Quote(ConfigPath(engine)), "--non-interactive" };
             args.AddRange(arguments.Select(Quote));
             var start = new ProcessStartInfo
             {
@@ -629,7 +629,7 @@ namespace FolderTools.App
             }
 
             Directory.CreateDirectory(ConfigDirectory);
-            var args = new List<string> { "--config", Quote(configPathOverride ?? ConfigPath(engine)) };
+            var args = new List<string> { "--config", Quote(configPathOverride ?? ConfigPath(engine)), "--non-interactive" };
             args.AddRange(arguments.Select(Quote));
             var start = new ProcessStartInfo
             {
