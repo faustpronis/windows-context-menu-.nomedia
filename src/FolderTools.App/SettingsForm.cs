@@ -35,6 +35,7 @@ namespace FolderTools.App
         private readonly Button _browseFolder = new Button();
         private readonly CheckBox _showSuccess = new CheckBox();
         private readonly CheckBox _logErrors = new CheckBox();
+        private readonly ContextMenuStrip _destinationTypeMenu = new ContextMenuStrip();
         private string? _pendingMasterPassword;
         private readonly HashSet<string> _stagedCredentialIds = new HashSet<string>(StringComparer.Ordinal);
         private readonly Label _hint = new Label();
@@ -58,6 +59,10 @@ namespace FolderTools.App
             // showed in the title bar and on the taskbar instead of the tool's icon.
             Icon = LoadAppIcon();
 
+            _destinationTypeMenu.Items.Add("Локальную папку", null, (s, e) => AddLocalDestination());
+            _destinationTypeMenu.Items.Add("SFTP-папку", null, (s, e) => AddSftpDestination());
+            _destinationTypeMenu.Items.Add("Облачную папку", null, (s, e) => AddCloudDestination());
+
             BuildLayout();
             LoadDestinations();
             LoadUnencryptedCloudProfiles();
@@ -73,6 +78,12 @@ namespace FolderTools.App
                 }
                 _stagedCredentialIds.Clear();
             };
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _destinationTypeMenu.Dispose();
+            base.Dispose(disposing);
         }
 
         private void NotifyMissingSftpCredentials()
@@ -1340,14 +1351,7 @@ namespace FolderTools.App
 
         private void AddDestination()
         {
-            var menu = new ContextMenuStrip();
-            menu.Items.Add("Локальную папку", null, (s, e) => AddLocalDestination());
-            menu.Items.Add("SFTP-папку", null, (s, e) => AddSftpDestination());
-            menu.Items.Add("Облачную папку", null, (s, e) => AddCloudDestination());
-            // WinForms still reparents the drop-down window after raising Closed for
-            // an item click. Disposing synchronously here causes ObjectDisposedException.
-            menu.Closed += (s, e) => BeginInvoke(new Action(menu.Dispose));
-            menu.Show(Cursor.Position);
+            if (!_destinationTypeMenu.Visible) _destinationTypeMenu.Show(Cursor.Position);
         }
 
         private void EditSelectedDestination()

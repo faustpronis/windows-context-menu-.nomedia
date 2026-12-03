@@ -53,7 +53,7 @@ D:\SHARE\SYNCTHING\
 ## Скачать
 
 Готовый бинарник лежит в [Releases](https://github.com/faustpronis/windows-context-menu-.nomedia/releases/latest):
-архив `FolderTools-<версия>.zip`. Текущая версия — **1.19.0**.
+архив `FolderTools-<версия>.zip`. Текущая версия — **1.20.0**.
 
 ## TODO / Планы
 
