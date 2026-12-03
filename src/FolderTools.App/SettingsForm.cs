@@ -182,17 +182,7 @@ namespace FolderTools.App
             _destinations.Dock = DockStyle.Fill;
             _destinations.IntegralHeight = false;
             _destinations.SelectedIndexChanged += (s, e) => ShowSelectedDestination();
-            _destinations.DoubleClick += (s, e) =>
-            {
-                if (Selected?.Type == DestinationType.Sftp)
-                {
-                    EditSftpDestination();
-                }
-                else if (Selected?.Type == DestinationType.Cloud)
-                {
-                    EditCloudDestination();
-                }
-            };
+            _destinations.DoubleClick += (s, e) => EditSelectedDestination();
 
             // AutoSize on the panel lets it grow when the four buttons do not fit on one
             // row; a fixed height clipped the wrapped second row and hid its labels.
@@ -205,10 +195,7 @@ namespace FolderTools.App
                 Padding = new Padding(0, 2, 0, 2)
             };
             listButtons.Controls.Add(MakeButton("Добавить", AddDestination));
-            listButtons.Controls.Add(MakeButton("Добавить SFTP", AddSftpDestination));
-            listButtons.Controls.Add(MakeButton("Добавить облачную папку…", AddCloudDestination));
-            listButtons.Controls.Add(MakeButton("Изменить SFTP…", EditSftpDestination));
-            listButtons.Controls.Add(MakeButton("Изменить облачную…", EditCloudDestination));
+            listButtons.Controls.Add(MakeButton("Изменить", EditSelectedDestination));
             listButtons.Controls.Add(MakeButton("Удалить", RemoveDestination));
             listButtons.Controls.Add(MakeButton("Вверх", () => MoveDestination(-1)));
             listButtons.Controls.Add(MakeButton("Вниз", () => MoveDestination(1)));
@@ -1352,6 +1339,29 @@ namespace FolderTools.App
         }
 
         private void AddDestination()
+        {
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("Локальную папку", null, (s, e) => AddLocalDestination());
+            menu.Items.Add("SFTP-папку", null, (s, e) => AddSftpDestination());
+            menu.Items.Add("Облачную папку", null, (s, e) => AddCloudDestination());
+            menu.Closed += (s, e) => menu.Dispose();
+            menu.Show(Cursor.Position);
+        }
+
+        private void EditSelectedDestination()
+        {
+            Destination? destination = Selected;
+            if (destination == null) return;
+            if (destination.Type == DestinationType.Sftp) EditSftpDestination();
+            else if (destination.Type == DestinationType.Cloud) EditCloudDestination();
+            else
+            {
+                _name.Focus();
+                _name.SelectAll();
+            }
+        }
+
+        private void AddLocalDestination()
         {
             var destination = new Destination
             {

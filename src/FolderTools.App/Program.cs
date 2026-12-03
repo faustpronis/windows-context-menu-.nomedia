@@ -227,9 +227,6 @@ namespace FolderTools.App
             FolderToolsSettings settings,
             System.Collections.Generic.IReadOnlyList<string> items)
         {
-            var initialOptions = new SftpTransferOptions { FileMode = destination.SftpChmodMode ?? "0644" };
-            if (!SftpTransferOptionsForm.TryShow(null, initialOptions, destination.SftpBookmarks, out SftpTransferOptions transferOptions))
-                return 0;
             SftpCredentialLookup credentials;
             try
             {
@@ -249,6 +246,26 @@ namespace FolderTools.App
                 ShowError(reason + "\n\nОткройте FolderTools → Настройки… и измените параметры SFTP-папки.");
                 return 5;
             }
+
+            SftpParentMetadata? parentMetadata = null;
+            string? metadataError = null;
+            try
+            {
+                using (SftpDirectoryBrowserSession session = SftpTransferService.OpenDirectoryBrowser(destination,
+                    credentials.Username ?? string.Empty, credentials.Password ?? string.Empty,
+                    (endpoint, fingerprint) => ConfirmAndRememberSftpHostKey(endpoint, fingerprint, destination, settings)))
+                {
+                    parentMetadata = session.GetDirectoryMetadata(destination.SftpRemotePath ?? string.Empty);
+                }
+            }
+            catch (Exception ex)
+            {
+                metadataError = ex.Message;
+            }
+            var initialOptions = new SftpTransferOptions { FileMode = destination.SftpChmodMode ?? "0644" };
+            if (!SftpTransferOptionsForm.TryShow(null, initialOptions, destination.SftpBookmarks, parentMetadata, metadataError,
+                out SftpTransferOptions transferOptions))
+                return 0;
 
             try
             {

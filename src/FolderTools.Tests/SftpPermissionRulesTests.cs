@@ -42,6 +42,28 @@ namespace FolderTools.Tests
             Assert.False(SftpPermissionRules.TryParseMode(text, out _));
         }
 
+        [Theory]
+        [InlineData("0755", false, "0644")]
+        [InlineData("0755", true, "0755")]
+        [InlineData("4755", false, "0644")]
+        [InlineData("2750", true, "0750")]
+        public void InheritMode_UsesParentRwxAndOptionalFileExecuteBits(string parent, bool executable, string expected)
+        {
+            Assert.Equal(expected, SftpPermissionRules.InheritMode(parent, true, executable));
+        }
+
+        [Fact]
+        public void InheritMode_DirectoryKeepsRwxButDropsSpecialBits()
+        {
+            Assert.Equal("0750", SftpPermissionRules.InheritMode("2750", false, false));
+        }
+
+        [Fact]
+        public void InheritMode_RejectsNonOctalParentMode()
+        {
+            Assert.Throws<ArgumentException>(() => SftpPermissionRules.InheritMode("08x", true, false));
+        }
+
         [Fact]
         public void ShouldApply_MatchesExtensionCaseInsensitively()
         {

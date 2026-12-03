@@ -55,6 +55,18 @@ namespace FolderTools.App
         public string WriteMessage { get; set; } = string.Empty;
     }
 
+    internal sealed class SftpParentMetadata
+    {
+        public SftpParentMetadata(string permissions, int userId, int groupId)
+        { Permissions = permissions; UserId = userId; GroupId = groupId; }
+        public string Permissions { get; }
+        public int UserId { get; }
+        public int GroupId { get; }
+        public bool HasPermissionBits => Permissions != "0000";
+        public bool HasOwnershipValues => UserId != 0 || GroupId != 0;
+        public string Summary => "Папка сообщает серверу chmod " + Permissions + ", UID " + UserId + ", GID " + GroupId + ".";
+    }
+
     /// <summary>
     /// SFTP upload with endpoint failover. Candidate endpoints connect concurrently;
     /// the first authenticated endpoint with access to the configured directory wins.
@@ -1030,9 +1042,15 @@ namespace FolderTools.App
 
         public string GetDirectorySummary(string path)
         {
+            return GetDirectoryMetadata(path).Summary;
+        }
+
+        public SftpParentMetadata GetDirectoryMetadata(string path)
+        {
             string normalized = (path ?? string.Empty).Trim().Replace('\\', '/');
             if (normalized.Length == 0) normalized = _client.WorkingDirectory;
             var attributes = _client.GetAttributes(normalized);
+            if (!attributes.IsDirectory) throw new IOException("Путь назначения не является каталогом: " + normalized);
             int mode = 0;
             if (attributes.OwnerCanRead) mode |= 0400;
             if (attributes.OwnerCanWrite) mode |= 0200;
@@ -1046,8 +1064,7 @@ namespace FolderTools.App
             if (attributes.IsUIDBitSet) mode |= 04000;
             if (attributes.IsGroupIDBitSet) mode |= 02000;
             if (attributes.IsStickyBitSet) mode |= 01000;
-            return "Права текущей (родительской) папки: " + Convert.ToString(mode, 8).PadLeft(4, '0') +
-                   "  ·  UID " + attributes.UserId + "  ·  GID " + attributes.GroupId;
+            return new SftpParentMetadata(Convert.ToString(mode, 8).PadLeft(4, '0'), attributes.UserId, attributes.GroupId);
         }
 
         public void Dispose()

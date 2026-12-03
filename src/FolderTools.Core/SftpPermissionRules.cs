@@ -72,6 +72,20 @@ namespace FolderTools.Core
             }
         }
 
+        /// <summary>Returns the parent's ordinary rwx bits; file execute bits are optional and special bits are never inherited.</summary>
+        public static string InheritMode(string parentMode, bool isFile, bool preserveFileExecuteBits)
+        {
+            string value = (parentMode ?? string.Empty).Trim();
+            if ((value.Length != 3 && value.Length != 4) || value.Any(c => c < '0' || c > '7'))
+                throw new ArgumentException("Режим родительской папки должен быть восьмеричным числом.", nameof(parentMode));
+            int parsed;
+            try { parsed = Convert.ToInt32(value, 8); }
+            catch (FormatException) { throw new ArgumentException("Режим родительской папки должен быть восьмеричным числом.", nameof(parentMode)); }
+            int mode = parsed & 0x1FF;
+            if (isFile && !preserveFileExecuteBits) mode &= ~0x49;
+            return Convert.ToString(mode, 8).PadLeft(4, '0');
+        }
+
         public static bool ShouldApply(string? localFilePath, IEnumerable<string>? extensions)
         {
             string fileName = System.IO.Path.GetFileName(localFilePath ?? string.Empty);
