@@ -26,10 +26,20 @@ namespace FolderTools.Tests
         }
 
         [Fact]
-        public void SelectFolder_ParsesSftpDestinationAndSelectedItem()
+        public void SelectFolderCopy_ParsesDestinationAndSelectedItem()
         {
-            ParsedCommand command = CommandLine.Parse(new[] { "selectfolder", "remote-id", @"C:\a.txt" });
-            Assert.Equal(CommandKind.SelectFolder, command.Kind);
+            ParsedCommand command = CommandLine.Parse(new[] { "selectfoldercopy", "remote-id", @"C:\a.txt" });
+            Assert.Equal(CommandKind.SelectFolderCopy, command.Kind);
+            Assert.Equal("remote-id", command.Folder);
+            Assert.Equal(new[] { @"C:\a.txt" }, command.Items);
+        }
+
+        [Fact]
+        public void SelectFolderMove_ParsesMoveActionWithoutPrompt()
+        {
+            ParsedCommand command = CommandLine.Parse(new[] { "selectfoldermove", "remote-id", @"C:\a.txt" });
+
+            Assert.Equal(CommandKind.SelectFolderMove, command.Kind);
             Assert.Equal("remote-id", command.Folder);
             Assert.Equal(new[] { @"C:\a.txt" }, command.Items);
         }

@@ -206,8 +206,12 @@ namespace FolderTools.Tests
             };
             var entries = DestinationMenuLayout.Build(Exe, SettingsWith(sftp, cloud));
             Assert.Contains(entries, e => e.Value == "Выбрать папку");
-            Assert.Contains(entries, e => e.Value == "\"" + Exe + "\" selectfolder \"remote-1\" \"%1\"");
-            Assert.Contains(entries, e => e.Value == "\"" + Exe + "\" selectfolder \"mega-1\" \"%1\"");
+            Assert.Contains(entries, e => e.Value == "\"" + Exe + "\" selectfoldercopy \"remote-1\" \"%1\"");
+            Assert.Contains(entries, e => e.Value == "\"" + Exe + "\" selectfoldermove \"remote-1\" \"%1\"");
+            Assert.Contains(entries, e => e.Value == "\"" + Exe + "\" selectfoldercopy \"mega-1\" \"%1\"");
+            Assert.Contains(entries, e => e.Value == "\"" + Exe + "\" selectfoldermove \"mega-1\" \"%1\"");
+            Assert.Contains(entries, e => e.Value == "Копировать" && e.KeyPath.Contains(@"05selectfolder\ExtendedSubCommandsKey\Shell\01copy"));
+            Assert.Contains(entries, e => e.Value == "Переместить" && e.KeyPath.Contains(@"05selectfolder\ExtendedSubCommandsKey\Shell\02move"));
             Assert.DoesNotContain(DestinationMenuLayout.Build(Exe,
                 SettingsWith(new Destination("local", "Local", @"D:\Local", new[] { "*.sh" }))), e => e.Value == "Выбрать папку");
         }

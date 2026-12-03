@@ -84,7 +84,8 @@ namespace FolderTools.App
             Func<SftpEndpoint, string, bool> trustUnknownHost,
             Action<SftpTransferProgress>? reportProgress = null,
             CancellationToken cancellationToken = default(CancellationToken),
-            SftpTransferOptions? transferOptions = null)
+            SftpTransferOptions? transferOptions = null,
+            Func<string, SftpConflictPolicy?>? chooseConflictPolicy = null)
         {
             Validate(destination, username, password, trustUnknownHost);
             if ((destination.SftpChmodExtensions ?? new List<string>()).Count > 0 &&
@@ -145,7 +146,7 @@ namespace FolderTools.App
                             string target = JoinRemote(targetRoot, leaf);
                             if (isDirectory)
                             {
-                                bool allUploaded = UploadDirectory(client, source, target, destination, options, tracker, cancellationToken, skipped);
+                                bool allUploaded = UploadDirectory(client, source, target, destination, options, tracker, cancellationToken, skipped, chooseConflictPolicy);
                                 if (action == TransferAction.Move)
                                 {
                                     if (allUploaded) Directory.Delete(source, true);
@@ -155,7 +156,7 @@ namespace FolderTools.App
                             }
                             else
                             {
-                                if (!UploadFileAtomically(client, source, target, destination, options, tracker, cancellationToken))
+                                if (!UploadFileAtomically(client, source, target, destination, options, tracker, cancellationToken, chooseConflictPolicy))
                                 { skipped.Add(source); tracker.CompleteItem(source); continue; }
                                 if (action == TransferAction.Move)
                                 {
@@ -707,14 +708,18 @@ namespace FolderTools.App
             SftpTransferOptions options,
             ProgressTracker tracker,
             CancellationToken cancellationToken,
-            List<string> skipped)
+            List<string> skipped,
+            Func<string, SftpConflictPolicy?>? chooseConflictPolicy)
         {
             cancellationToken.ThrowIfCancellationRequested();
             bool complete = true;
             string? displaced = null;
+            SftpConflictPolicy displacedPolicy = options.ConflictPolicy;
             if (client.Exists(remoteDirectory) && !client.GetAttributes(remoteDirectory).IsDirectory)
             {
+                options.ConflictPolicy = chooseConflictPolicy?.Invoke(remoteDirectory) ?? throw new OperationCanceledException(cancellationToken);
                 if (options.ConflictPolicy == SftpConflictPolicy.SkipExisting) { skipped.Add(localDirectory); return false; }
+                displacedPolicy = options.ConflictPolicy;
                 displaced = options.ConflictPolicy == SftpConflictPolicy.PreserveExistingWithConflictRename
                     ? FindConflictPath(client, remoteDirectory)
                     : remoteDirectory + ".foldertools-" + Guid.NewGuid().ToString("N") + ".backup";
@@ -726,17 +731,17 @@ namespace FolderTools.App
                 foreach (string file in Directory.GetFiles(localDirectory))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (!UploadFileAtomically(client, file, JoinRemote(remoteDirectory, Path.GetFileName(file)), destination, options, tracker, cancellationToken))
+                    if (!UploadFileAtomically(client, file, JoinRemote(remoteDirectory, Path.GetFileName(file)), destination, options, tracker, cancellationToken, chooseConflictPolicy))
                     { skipped.Add(file); complete = false; }
                 }
                 foreach (string subdirectory in Directory.GetDirectories(localDirectory))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (!UploadDirectory(client, subdirectory, JoinRemote(remoteDirectory, Path.GetFileName(subdirectory)), destination, options, tracker, cancellationToken, skipped)) complete = false;
+                    if (!UploadDirectory(client, subdirectory, JoinRemote(remoteDirectory, Path.GetFileName(subdirectory)), destination, options, tracker, cancellationToken, skipped, chooseConflictPolicy)) complete = false;
                 }
                 if (options.ApplyExplicitPermissions || options.UserId.HasValue || options.GroupId.HasValue)
                     ApplyRemoteMetadata(client, remoteDirectory, options.ApplyExplicitPermissions ? options.DirectoryMode : null, options);
-                if (displaced != null && options.ConflictPolicy == SftpConflictPolicy.ReplaceAll) DeleteRemoteObject(client, displaced);
+                if (displaced != null && displacedPolicy == SftpConflictPolicy.ReplaceAll) DeleteRemoteObject(client, displaced);
                 return complete;
             }
             catch
@@ -756,9 +761,15 @@ namespace FolderTools.App
             Destination destination,
             SftpTransferOptions options,
             ProgressTracker tracker,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            Func<string, SftpConflictPolicy?>? chooseConflictPolicy)
         {
-            if (client.Exists(remoteFile) && options.ConflictPolicy == SftpConflictPolicy.SkipExisting) return false;
+            bool conflictDetected = client.Exists(remoteFile);
+            if (conflictDetected)
+            {
+                options.ConflictPolicy = chooseConflictPolicy?.Invoke(remoteFile) ?? throw new OperationCanceledException(cancellationToken);
+                if (options.ConflictPolicy == SftpConflictPolicy.SkipExisting) return false;
+            }
             string temporary = remoteFile + ".foldertools-" + Guid.NewGuid().ToString("N") + ".uploading";
             string? displaced = null;
             long expectedLength = new FileInfo(localFile).Length;
@@ -796,6 +807,15 @@ namespace FolderTools.App
                 cancellationToken.ThrowIfCancellationRequested();
                 if (client.Exists(remoteFile))
                 {
+                    if (!conflictDetected)
+                    {
+                        options.ConflictPolicy = chooseConflictPolicy?.Invoke(remoteFile) ?? throw new OperationCanceledException(cancellationToken);
+                        if (options.ConflictPolicy == SftpConflictPolicy.SkipExisting)
+                        {
+                            client.DeleteFile(temporary);
+                            return false;
+                        }
+                    }
                     displaced = options.ConflictPolicy == SftpConflictPolicy.PreserveExistingWithConflictRename
                         ? FindConflictPath(client, remoteFile)
                         : remoteFile + ".foldertools-" + Guid.NewGuid().ToString("N") + ".backup";

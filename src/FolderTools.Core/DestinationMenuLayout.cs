@@ -180,13 +180,36 @@ namespace FolderTools.Core
                 string? appliesTo = BuildAppliesTo(destinations.SelectMany(d => d.Patterns));
                 if (appliesTo != null) entries.Add(new RegistryEntry(verbKey, "AppliesTo", appliesTo));
             }
-            AddSelectFolderChildren(entries, verbKey + @"\ExtendedSubCommandsKey\Shell", destinations, exePath, baseDirectory);
-            AddSelectFolderChildren(entries, MenuLayout.ClassesRoot + "\\" + store + @"\shell", destinations, exePath, baseDirectory);
+            AddSelectFolderChildren(entries, verbKey + @"\ExtendedSubCommandsKey\Shell", store, destinations, exePath, target, baseDirectory);
+            AddSelectFolderChildren(entries, MenuLayout.ClassesRoot + "\\" + store + @"\shell", store, destinations, exePath, target, baseDirectory);
         }
 
-        private static void AddSelectFolderChildren(List<RegistryEntry> entries, string shellPath, IReadOnlyList<Destination> destinations, string exePath, string baseDirectory)
+        private static void AddSelectFolderChildren(List<RegistryEntry> entries, string shellPath, string store, IReadOnlyList<Destination> destinations, string exePath, string target, string baseDirectory)
+        {
+            AddSelectFolderAction(entries, shellPath + @"\01copy", "Копировать", store + ".Copy", destinations, exePath, target, TransferAction.Copy, baseDirectory);
+            AddSelectFolderAction(entries, shellPath + @"\02move", "Переместить", store + ".Move", destinations, exePath, target, TransferAction.Move, baseDirectory);
+        }
+
+        private static void AddSelectFolderAction(List<RegistryEntry> entries, string verbKey, string label, string store,
+            IReadOnlyList<Destination> destinations, string exePath, string target, TransferAction action, string baseDirectory)
+        {
+            entries.Add(new RegistryEntry(verbKey, "MUIVerb", label));
+            entries.Add(new RegistryEntry(verbKey, "Icon", "\"" + exePath + "\",0"));
+            entries.Add(new RegistryEntry(verbKey, "ExtendedSubCommandsKey", store));
+            if (target != "Directory")
+            {
+                string? appliesTo = BuildAppliesTo(destinations.SelectMany(d => d.Patterns));
+                if (appliesTo != null) entries.Add(new RegistryEntry(verbKey, "AppliesTo", appliesTo));
+            }
+            AddSelectFolderDestinations(entries, verbKey + @"\ExtendedSubCommandsKey\Shell", destinations, exePath, action, baseDirectory);
+            AddSelectFolderDestinations(entries, MenuLayout.ClassesRoot + "\\" + store + @"\shell", destinations, exePath, action, baseDirectory);
+        }
+
+        private static void AddSelectFolderDestinations(List<RegistryEntry> entries, string shellPath,
+            IReadOnlyList<Destination> destinations, string exePath, TransferAction action, string baseDirectory)
         {
             int index = 1;
+            string command = action == TransferAction.Copy ? "selectfoldercopy" : "selectfoldermove";
             foreach (Destination destination in destinations)
             {
                 string verb = shellPath + "\\" + (index++).ToString("00");
@@ -194,7 +217,7 @@ namespace FolderTools.Core
                 string? icon = ResolveIconValue(exePath, baseDirectory, destination.IconPath);
                 if (icon != null) entries.Add(new RegistryEntry(verb, "Icon", icon));
                 entries.Add(new RegistryEntry(verb, "MultiSelectModel", "Player"));
-                entries.Add(new RegistryEntry(verb + @"\command", null, "\"" + exePath + "\" selectfolder \"" + destination.Id + "\" \"%1\""));
+                entries.Add(new RegistryEntry(verb + @"\command", null, "\"" + exePath + "\" " + command + " \"" + destination.Id + "\" \"%1\""));
             }
         }
 

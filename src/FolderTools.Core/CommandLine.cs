@@ -15,7 +15,8 @@ namespace FolderTools.Core
         ShellNew,
         CopyTo,
         MoveTo,
-        SelectFolder,
+        SelectFolderCopy,
+        SelectFolderMove,
         Version,
         Help,
         Unknown
@@ -86,7 +87,12 @@ namespace FolderTools.Core
                         null,
                         items);
                 case "selectfolder":
-                    return new ParsedCommand(CommandKind.SelectFolder, first, null,
+                case "selectfoldercopy":
+                case "selectfoldermove":
+                    CommandKind selectKind = verb.Equals("selectfoldermove", StringComparison.OrdinalIgnoreCase)
+                        ? CommandKind.SelectFolderMove
+                        : CommandKind.SelectFolderCopy;
+                    return new ParsedCommand(selectKind, first, null,
                         args.Count > 2 ? args.Skip(2).ToList() : Array.Empty<string>());
                 case "settings":
                 case "config":
@@ -143,7 +149,7 @@ namespace FolderTools.Core
             "  FolderTools.exe nomedia \"<папка>\"        Создать или обновить .nomedia\n" +
             "  FolderTools.exe shellnew \"<файл>\"         Обработать файл из меню «Создать»\n" +
                 "  FolderTools.exe deskedit \"<папка>\"        Открыть desktop.ini в DeskEdit\n" +
-                "  FolderTools.exe selectfolder <id> \"<путь>\" Выбрать удалённую папку SFTP\n" +
+                "  FolderTools.exe selectfoldercopy|selectfoldermove <id> \"<путь>\" Выбрать папку и передать объект\n" +
             "  FolderTools.exe set-deskedit \"<путь>\"     Запомнить путь к DeskEdit.exe\n" +
             "  FolderTools.exe -v, --version            Показать версию\n";
     }

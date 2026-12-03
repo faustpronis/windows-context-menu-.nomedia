@@ -11,7 +11,7 @@ namespace FolderTools.App
     internal sealed class CloudTransferService
     {
         public SftpTransferResult Transfer(Destination destination, TransferAction action, IReadOnlyList<string> items,
-            string? configPassword, SftpConflictPolicy conflictPolicy, Action<SftpTransferProgress>? progress,
+            string? configPassword, Func<string, SftpConflictPolicy?>? chooseConflictPolicy, Action<SftpTransferProgress>? progress,
             CancellationToken cancellationToken)
         {
             if (destination == null || destination.Type != DestinationType.Cloud)
@@ -50,6 +50,11 @@ namespace FolderTools.App
                     string parent = RemotePath(destination.CloudRemoteName!, relative);
                     string target = JoinRemote(parent, leaf);
                     bool exists = RemoteObjectExists(engine, parent, leaf, configPassword, cancellationToken);
+                    SftpConflictPolicy conflictPolicy = SftpConflictPolicy.SkipExisting;
+                    if (exists)
+                    {
+                        conflictPolicy = chooseConflictPolicy?.Invoke(target) ?? throw new OperationCanceledException(cancellationToken);
+                    }
                     if (exists && conflictPolicy == SftpConflictPolicy.SkipExisting)
                     {
                         skipped.Add(source + " (уже существует в облаке)");

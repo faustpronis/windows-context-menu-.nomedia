@@ -75,7 +75,8 @@ namespace FolderTools.App
                     return RunTransfer(TransferAction.Copy, command);
                 case CommandKind.MoveTo:
                     return RunTransfer(TransferAction.Move, command);
-                case CommandKind.SelectFolder:
+                case CommandKind.SelectFolderCopy:
+                case CommandKind.SelectFolderMove:
                     return RunSelectFolder(command);
                 case CommandKind.SetDeskEdit:
                     ContextMenuInstaller.SetDeskEditPath(command.Value);
@@ -191,22 +192,28 @@ namespace FolderTools.App
         private static int RunCloudTransfer(TransferAction action, Destination destination, System.Collections.Generic.IReadOnlyList<string> items)
         {
             RemoteEngine engine = string.Equals(destination.CloudEngine, "bclone", StringComparison.OrdinalIgnoreCase) ? RemoteEngine.Bclone : RemoteEngine.Rclone;
-            if (!CloudTransferOptionsForm.TryShow(null, SftpConflictPolicy.SkipExisting, out SftpConflictPolicy conflict)) return 0;
-            return RunCloudTransferWithoutConfigPassword(action, destination, items, engine, conflict);
+            return RunCloudTransferWithoutConfigPassword(action, destination, items, engine);
         }
 
         private static int RunCloudTransferWithoutConfigPassword(
             TransferAction action,
             Destination destination,
             System.Collections.Generic.IReadOnlyList<string> items,
-            RemoteEngine engine,
-            SftpConflictPolicy conflict)
+            RemoteEngine engine)
         {
             try
             {
                 var service = new CloudTransferService();
                 SftpTransferProgressForm dialog = null!;
-                using (dialog = new SftpTransferProgressForm((progress, token) => service.Transfer(destination, action, items, null, conflict, progress, token), "Облако — передача файлов"))
+                SftpConflictPolicy? selectedConflictPolicy = null;
+                using (dialog = new SftpTransferProgressForm((progress, token) => service.Transfer(destination, action, items, null,
+                    target => dialog.InvokeOnUi<SftpConflictPolicy?>(() =>
+                    {
+                        if (selectedConflictPolicy.HasValue) return selectedConflictPolicy;
+                        if (!CloudTransferOptionsForm.TryShow(dialog, target, out SftpConflictPolicy selected)) return null;
+                        selectedConflictPolicy = selected;
+                        return selected;
+                    }), progress, token), "Облако — передача файлов"))
                 {
                     dialog.ShowDialog();
                 }
@@ -276,6 +283,7 @@ namespace FolderTools.App
             {
                 var service = new SftpTransferService();
                 SftpTransferProgressForm dialog = null!;
+                SftpConflictPolicy? selectedConflictPolicy = null;
                 using (dialog = new SftpTransferProgressForm((progress, cancellationToken) => service.Transfer(
                     destination,
                     action,
@@ -286,7 +294,14 @@ namespace FolderTools.App
                         ConfirmAndRememberSftpHostKey(endpoint, fingerprint, destination, settings, dialog)),
                     progress,
                     cancellationToken,
-                    transferOptions)))
+                    transferOptions,
+                    target => dialog.InvokeOnUi<SftpConflictPolicy?>(() =>
+                    {
+                        if (selectedConflictPolicy.HasValue) return selectedConflictPolicy;
+                        if (!CloudTransferOptionsForm.TryShow(dialog, target, out SftpConflictPolicy selected)) return null;
+                        selectedConflictPolicy = selected;
+                        return selected;
+                    }))))
                 {
                     dialog.ShowDialog();
                 }
@@ -311,6 +326,7 @@ namespace FolderTools.App
 
         private static int RunSelectFolder(ParsedCommand command)
         {
+            TransferAction action = command.Kind == CommandKind.SelectFolderMove ? TransferAction.Move : TransferAction.Copy;
             if (string.IsNullOrWhiteSpace(command.Folder) || command.Items.Count == 0)
             {
                 ShowError("Для выбора удалённой папки требуется выбрать получателя и хотя бы один локальный объект.");
@@ -325,7 +341,7 @@ namespace FolderTools.App
             }
             if (destination.Type == DestinationType.Cloud)
             {
-                return RunSelectCloudFolder(destination, command.Items);
+                return RunSelectCloudFolder(action, destination, command.Items);
             }
             SftpCredentialLookup credentials;
             try { credentials = SftpCredentialStore.GetForUse(destination, settings.MasterPasswordHint, null); }
@@ -352,18 +368,15 @@ namespace FolderTools.App
                     destination.SftpFallbacks = connection.SftpFallbacks;
                     ContextMenuInstaller.SaveSettings(settings);
                 }
-                DialogResult choice = MessageBox.Show("Выбранная папка:\n" + selectedRemotePath +
-                    "\n\nДа — копировать\nНет — переместить\nОтмена — ничего не делать", "FolderTools — SFTP",
-                    MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-                if (choice == DialogResult.Cancel) return 0;
                 Destination transferDestination = destination.Clone();
                 transferDestination.SftpRemotePath = selectedRemotePath;
-                return RunSftpTransfer(choice == DialogResult.Yes ? TransferAction.Copy : TransferAction.Move, transferDestination, settings, command.Items);
+                return RunSftpTransfer(action, transferDestination, settings, command.Items);
             }
             catch (Exception ex) { ShowError("Не удалось открыть удалённый файловый менеджер:\n" + ex.Message); return 4; }
         }
 
         private static int RunSelectCloudFolder(
+            TransferAction action,
             Destination destination,
             System.Collections.Generic.IReadOnlyList<string> items)
         {
@@ -377,24 +390,11 @@ namespace FolderTools.App
                 selectedDestination = browser.Result;
             }
 
-            string selectedPath = string.IsNullOrEmpty(selectedDestination.CloudPath)
-                ? "(корень remote)"
-                : selectedDestination.CloudPath!;
-            DialogResult choice = MessageBox.Show(
-                "Выбрана облачная папка:\n" + selectedDestination.CloudRemoteName + ":" + selectedPath +
-                "\n\nДа — копировать\nНет — переместить\nОтмена — ничего не делать",
-                "FolderTools — облако",
-                MessageBoxButtons.YesNoCancel,
-                MessageBoxIcon.Question);
-            if (choice == DialogResult.Cancel) return 0;
-
-            if (!CloudTransferOptionsForm.TryShow(null, SftpConflictPolicy.SkipExisting, out SftpConflictPolicy conflict)) return 0;
             return RunCloudTransferWithoutConfigPassword(
-                choice == DialogResult.Yes ? TransferAction.Copy : TransferAction.Move,
+                action,
                 selectedDestination,
                 items,
-                engine,
-                conflict);
+                engine);
         }
 
         private static bool ConfirmAndRememberSftpHostKey(

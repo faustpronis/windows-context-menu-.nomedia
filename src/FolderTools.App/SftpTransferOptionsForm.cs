@@ -8,7 +8,6 @@ namespace FolderTools.App
 {
     internal sealed class SftpTransferOptionsForm : Form
     {
-        private readonly ComboBox _conflict = new ComboBox();
         private readonly ComboBox _preset = new ComboBox();
         private readonly CheckBox _inheritPermissions = new CheckBox();
         private readonly CheckBox _manualPermissions = new CheckBox();
@@ -20,21 +19,19 @@ namespace FolderTools.App
         private readonly TextBox _gid = new TextBox();
         private readonly Label _parentInfo = new Label();
         private readonly SftpParentMetadata? _parent;
+        private readonly SftpConflictPolicy _initialConflict;
         public SftpTransferOptions Options { get; private set; } = new SftpTransferOptions();
 
         private SftpTransferOptionsForm(SftpTransferOptions initial, System.Collections.Generic.IEnumerable<SftpBookmark>? bookmarks,
             SftpParentMetadata? parent, string? metadataError)
         {
             _parent = parent;
+            _initialConflict = initial.ConflictPolicy;
             Text = "Параметры SFTP-передачи"; StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog; MinimizeBox = false; MaximizeBox = false; ShowInTaskbar = false;
             ClientSize = new Size(580, 510); Font = new Font("Segoe UI", 9F);
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 2, RowCount = 12 };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 210)); layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            Add(layout, 0, "При конфликте:", _conflict);
-            _conflict.DropDownStyle = ComboBoxStyle.DropDownList;
-            _conflict.Items.Add("Заменить все"); _conflict.Items.Add("Пропустить имеющиеся"); _conflict.Items.Add("Заменить, сохранив прежнее");
-            _conflict.SelectedIndex = (int)initial.ConflictPolicy;
             _preset.DropDownStyle = ComboBoxStyle.DropDownList; _preset.Items.Add("Без закладки");
             foreach (SftpBookmark b in bookmarks ?? Array.Empty<SftpBookmark>()) _preset.Items.Add(new PresetItem(b));
             _preset.SelectedIndex = 0;
@@ -77,7 +74,7 @@ namespace FolderTools.App
             var cancel = new Button { Text = "Отмена", Width = 90, DialogResult = DialogResult.Cancel };
             buttons.Controls.Add(ok); buttons.Controls.Add(cancel); layout.Controls.Add(buttons, 0, 12); layout.SetColumnSpan(buttons, 2);
             layout.RowCount = 13;
-            for (int i = 0; i < 12; i++) layout.RowStyles.Add(new RowStyle(SizeType.Absolute, i == 5 ? 50 : i == 11 ? 75 : 30));
+            for (int i = 0; i < 12; i++) layout.RowStyles.Add(new RowStyle(SizeType.Absolute, i == 0 ? 0 : i == 5 ? 50 : i == 11 ? 75 : 30));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
             Controls.Add(layout); AcceptButton = ok; CancelButton = cancel;
             _fileMode.Text = initial.FileMode; _directoryMode.Text = initial.DirectoryMode;
@@ -127,7 +124,7 @@ namespace FolderTools.App
             if (_parent != null && _inheritOwner.Checked) { uid = _parent.UserId; gid = _parent.GroupId; }
             Options = new SftpTransferOptions
             {
-                ConflictPolicy = (SftpConflictPolicy)_conflict.SelectedIndex,
+                ConflictPolicy = _initialConflict,
                 ApplyExplicitPermissions = manual || (_parent != null && _inheritPermissions.Checked),
                 FileMode = fileMode, DirectoryMode = directoryMode, UserId = uid, GroupId = gid
             };
