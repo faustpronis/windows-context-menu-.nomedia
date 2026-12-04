@@ -295,6 +295,65 @@ namespace FolderTools.App
                 .ToArray();
         }
 
+        public sealed class RemoteEntry
+        {
+            public RemoteEntry(string name, bool isDirectory) { Name = name; IsDirectory = isDirectory; }
+            public string Name { get; }
+            public bool IsDirectory { get; }
+            public override string ToString() => IsDirectory ? Name + "/" : Name;
+        }
+
+        public static IReadOnlyList<RemoteEntry> ListEntries(RemoteEngine engine, string remoteName, string path,
+            string? configPassword = null)
+        {
+            string normalizedPath = (path ?? string.Empty).Trim().Trim('/');
+            string target = remoteName + ":" + (normalizedPath.Length == 0 ? string.Empty : "/" + normalizedPath);
+            ProcessResult result = Run(engine, new[] { "lsjson", target }, configPassword, true);
+            if (result.ExitCode != 0) throw new InvalidOperationException(FirstLine(result.Error.Length == 0 ? result.Output : result.Error));
+            try
+            {
+                var serializer = new JavaScriptSerializer { MaxJsonLength = MaxCaptureBytes };
+                if (!(serializer.DeserializeObject(result.Output) is object[] items)) throw new InvalidDataException("Движок вернул неожиданный список элементов.");
+                return items.OfType<IDictionary<string, object>>()
+                    .Select(item => new RemoteEntry(ReadJsonString(item, "Name"), ReadJsonBool(item, "IsDir")))
+                    .Where(item => !string.IsNullOrWhiteSpace(item.Name) && item.Name != "." && item.Name != "..")
+                    .OrderByDescending(item => item.IsDirectory).ThenBy(item => item.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+            }
+            catch (InvalidDataException) { throw; }
+            catch (Exception ex) { throw new InvalidDataException("Не удалось разобрать список элементов remote: " + ex.Message, ex); }
+        }
+
+        public static void CreateRemoteDirectory(RemoteEngine engine, string remoteName, string path, string name, string? configPassword = null)
+        {
+            ValidateLeafName(name);
+            string target = JoinRemoteTarget(remoteName, path, name);
+            ProcessResult result = Run(engine, new[] { "mkdir", target }, configPassword, true);
+            if (result.ExitCode != 0) throw new InvalidOperationException(FirstLine(result.Error.Length == 0 ? result.Output : result.Error));
+        }
+
+        public static void DeleteRemoteEntry(RemoteEngine engine, string remoteName, string path, RemoteEntry entry, string? configPassword = null)
+        {
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            ValidateLeafName(entry.Name);
+            string target = JoinRemoteTarget(remoteName, path, entry.Name);
+            // rmdir is deliberately non-recursive: remote-only content is never erased implicitly.
+            string verb = entry.IsDirectory ? "rmdir" : "deletefile";
+            ProcessResult result = Run(engine, new[] { verb, target }, configPassword, true);
+            if (result.ExitCode != 0) throw new InvalidOperationException(FirstLine(result.Error.Length == 0 ? result.Output : result.Error));
+        }
+
+        private static string JoinRemoteTarget(string remoteName, string path, string name)
+        {
+            string normalizedPath = (path ?? string.Empty).Trim().Trim('/');
+            return remoteName + ":" + (normalizedPath.Length == 0 ? string.Empty : "/" + normalizedPath) + "/" + name;
+        }
+
+        private static void ValidateLeafName(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name) || name == "." || name == ".." || name.IndexOfAny(new[] { '/', '\\' }) >= 0)
+                throw new ArgumentException("Введите только имя новой папки, без пути.", nameof(name));
+        }
+
         public static IReadOnlyList<string> ListDirectories(RemoteEngine engine, string remoteName, string path,
             string? configPassword = null)
         {

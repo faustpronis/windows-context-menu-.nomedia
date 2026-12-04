@@ -49,7 +49,7 @@ namespace FolderTools.App
                 Dock = DockStyle.Fill,
                 Padding = new Padding(10),
                 ColumnCount = 2,
-                RowCount = 6
+                RowCount = 7
             };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 115));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -57,6 +57,7 @@ namespace FolderTools.App
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
 
@@ -89,11 +90,21 @@ namespace FolderTools.App
             layout.Controls.Add(_folders, 0, 3);
             layout.SetColumnSpan(_folders, 2);
 
-            layout.Controls.Add(new Label { Text = "Путь:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 4);
+            var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
+            var create = new Button { Text = "Создать папку…", Width = 130, Height = 27 };
+            create.Click += (sender, args) => CreateFolder();
+            var delete = new Button { Text = "Удалить элемент…", Width = 140, Height = 27 };
+            delete.Click += (sender, args) => DeleteEntry();
+            var up = new Button { Text = "Вверх", Width = 80, Height = 27 };
+            up.Click += (sender, args) => GoUp();
+            actions.Controls.Add(up); actions.Controls.Add(create); actions.Controls.Add(delete);
+            layout.Controls.Add(actions, 0, 4); layout.SetColumnSpan(actions, 2);
+
+            layout.Controls.Add(new Label { Text = "Путь:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 5);
             _path.Dock = DockStyle.Fill;
             _path.ReadOnly = true;
             _path.BackColor = SystemColors.Window;
-            layout.Controls.Add(_path, 1, 4);
+            layout.Controls.Add(_path, 1, 5);
 
             var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -111,16 +122,13 @@ namespace FolderTools.App
             var cancel = new Button { Text = "Отмена", Width = 90, Height = 28, DialogResult = DialogResult.Cancel };
             var save = new Button { Text = selectionOnly ? "Выбрать" : "Сохранить", Width = 100, Height = 28 };
             save.Click += (sender, args) => SaveDestination();
-            var up = new Button { Text = "Вверх", Width = 80, Height = 28 };
-            up.Click += (sender, args) => GoUp();
             var refresh = new Button { Text = "Обновить", Width = 90, Height = 28 };
             refresh.Click += (sender, args) => LoadFolders();
             buttons.Controls.Add(cancel);
             buttons.Controls.Add(save);
             buttons.Controls.Add(refresh);
-            buttons.Controls.Add(up);
             footer.Controls.Add(buttons, 1, 0);
-            layout.Controls.Add(footer, 0, 5);
+            layout.Controls.Add(footer, 0, 6);
             layout.SetColumnSpan(footer, 2);
 
             Controls.Add(layout);
@@ -181,14 +189,14 @@ namespace FolderTools.App
             {
                 UseWaitCursor = true;
                 _folders.Items.Clear();
-                foreach (string folder in RcloneBackendManager.ListDirectories(_engine, _remoteName!, _currentPath, _configPassword))
-                    _folders.Items.Add(folder);
+                foreach (RcloneBackendManager.RemoteEntry entry in RcloneBackendManager.ListEntries(_engine, _remoteName!, _currentPath, _configPassword))
+                    _folders.Items.Add(entry);
                 _path.Text = _currentPath;
                 _status.Text = _folders.Items.Count == 0
-                    ? "В этой папке нет вложенных каталогов."
+                    ? "В этой папке нет элементов."
                     : _selectionOnly
-                        ? "Дважды щёлкните папку, чтобы открыть её; текущую папку можно выбрать."
-                        : "Дважды щёлкните папку, чтобы открыть её; текущую папку можно сохранить как назначение.";
+                        ? "Дважды щёлкните каталог для перехода; выберите текущий путь кнопкой внизу."
+                        : "Дважды щёлкните каталог для перехода; текущую папку можно сохранить как назначение.";
             }
             catch (Exception ex)
             {
@@ -200,9 +208,9 @@ namespace FolderTools.App
 
         private void EnterSelectedFolder()
         {
-            string? selected = _folders.SelectedItem as string;
-            if (string.IsNullOrWhiteSpace(selected)) return;
-            _currentPath = string.IsNullOrEmpty(_currentPath) ? selected! : _currentPath.TrimEnd('/') + "/" + selected!;
+            RcloneBackendManager.RemoteEntry? selected = _folders.SelectedItem as RcloneBackendManager.RemoteEntry;
+            if (selected == null || !selected.IsDirectory) return;
+            _currentPath = string.IsNullOrEmpty(_currentPath) ? selected.Name : _currentPath.TrimEnd('/') + "/" + selected.Name;
             LoadFolders();
         }
 
@@ -212,6 +220,31 @@ namespace FolderTools.App
             int slash = _currentPath.TrimEnd('/').LastIndexOf('/');
             _currentPath = slash < 0 ? string.Empty : (_currentPath.Substring(0, slash) ?? string.Empty);
             LoadFolders();
+        }
+
+
+        private void CreateFolder()
+        {
+            if (string.IsNullOrWhiteSpace(_remoteName)) return;
+            if (!RemoteEntryNamePrompt.TryPrompt(this, "Создать папку", "Введите имя новой папки (без пути):", out string name)) return;
+            try
+            {
+                RcloneBackendManager.CreateRemoteDirectory(_engine, _remoteName!, _currentPath, name, _configPassword);
+                LoadFolders();
+            }
+            catch (Exception ex) { ErrorDialog.Show(this, ex.Message, "Не удалось создать cloud-папку"); }
+        }
+
+        private void DeleteEntry()
+        {
+            RcloneBackendManager.RemoteEntry? entry = _folders.SelectedItem as RcloneBackendManager.RemoteEntry;
+            if (_remoteName == null || entry == null) return;
+            string fullPath = _remoteName + ":" + (string.IsNullOrEmpty(_currentPath) ? string.Empty : "/" + _currentPath) + "/" + entry.Name;
+            string type = entry.IsDirectory ? "папку (только если она пуста)" : "файл";
+            if (MessageBox.Show(this, "Удалить " + type + "?\n\n" + fullPath + "\n\nСодержимое папки не будет удалено.",
+                "Подтвердите удаление", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            try { RcloneBackendManager.DeleteRemoteEntry(_engine, _remoteName!, _currentPath, entry, _configPassword); LoadFolders(); }
+            catch (Exception ex) { ErrorDialog.Show(this, "Удаление не выполнено. Непустая папка не удаляется.\n\n" + ex.Message, "Ошибка cloud-удаления"); }
         }
 
         private void SaveDestination()

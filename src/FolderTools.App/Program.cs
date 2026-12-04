@@ -237,7 +237,8 @@ namespace FolderTools.App
             TransferAction action,
             Destination destination,
             FolderToolsSettings settings,
-            System.Collections.Generic.IReadOnlyList<string> items)
+            System.Collections.Generic.IReadOnlyList<string> items,
+            SftpTransferOptions? inlineOptions = null)
         {
             SftpCredentialLookup credentials;
             try
@@ -261,23 +262,31 @@ namespace FolderTools.App
 
             SftpParentMetadata? parentMetadata = null;
             string? metadataError = null;
-            try
+            if (inlineOptions == null)
             {
-                using (SftpDirectoryBrowserSession session = SftpTransferService.OpenDirectoryBrowser(destination,
-                    credentials.Username ?? string.Empty, credentials.Password ?? string.Empty,
-                    (endpoint, fingerprint) => ConfirmAndRememberSftpHostKey(endpoint, fingerprint, destination, settings)))
+                try
                 {
-                    parentMetadata = session.GetDirectoryMetadata(destination.SftpRemotePath ?? string.Empty);
+                    using (SftpDirectoryBrowserSession session = SftpTransferService.OpenDirectoryBrowser(destination,
+                        credentials.Username ?? string.Empty, credentials.Password ?? string.Empty,
+                        (endpoint, fingerprint) => ConfirmAndRememberSftpHostKey(endpoint, fingerprint, destination, settings)))
+                    {
+                        parentMetadata = session.GetDirectoryMetadata(destination.SftpRemotePath ?? string.Empty);
+                    }
                 }
+                catch (Exception ex) { metadataError = ex.Message; }
             }
-            catch (Exception ex)
+            SftpTransferOptions transferOptions;
+            if (inlineOptions != null)
             {
-                metadataError = ex.Message;
+                transferOptions = inlineOptions;
             }
-            var initialOptions = new SftpTransferOptions { FileMode = destination.SftpChmodMode ?? "0644" };
-            if (!SftpTransferOptionsForm.TryShow(null, initialOptions, destination.SftpBookmarks, parentMetadata, metadataError,
-                out SftpTransferOptions transferOptions))
-                return 0;
+            else
+            {
+                var initialOptions = new SftpTransferOptions { FileMode = destination.SftpChmodMode ?? "0644" };
+                if (!SftpTransferOptionsForm.TryShow(null, initialOptions, destination.SftpBookmarks, parentMetadata, metadataError,
+                    out transferOptions))
+                    return 0;
+            }
 
             try
             {
@@ -355,6 +364,7 @@ namespace FolderTools.App
             {
                 Destination connection = destination.Clone();
                 string selectedRemotePath;
+                SftpTransferOptions selectedOptions;
                 using (SftpDirectoryBrowserSession session = SftpTransferService.OpenDirectoryBrowser(connection,
                     credentials.Username ?? string.Empty, credentials.Password ?? string.Empty,
                     (endpoint, fingerprint) => ConfirmAndRememberSftpHostKey(endpoint, fingerprint, connection, settings)))
@@ -363,6 +373,7 @@ namespace FolderTools.App
                 {
                     if (browser.ShowDialog() != DialogResult.OK) return 0;
                     selectedRemotePath = browser.SelectedPath;
+                    selectedOptions = browser.SelectedOptions;
                     destination.SftpBookmarks = browser.Bookmarks.Select(b => b.Clone()).ToList();
                     destination.SftpHostKeyFingerprint = connection.SftpHostKeyFingerprint;
                     destination.SftpFallbacks = connection.SftpFallbacks;
@@ -370,7 +381,7 @@ namespace FolderTools.App
                 }
                 Destination transferDestination = destination.Clone();
                 transferDestination.SftpRemotePath = selectedRemotePath;
-                return RunSftpTransfer(action, transferDestination, settings, command.Items);
+                return RunSftpTransfer(action, transferDestination, settings, command.Items, selectedOptions);
             }
             catch (Exception ex) { ShowError("Не удалось открыть удалённый файловый менеджер:\n" + ex.Message); return 4; }
         }

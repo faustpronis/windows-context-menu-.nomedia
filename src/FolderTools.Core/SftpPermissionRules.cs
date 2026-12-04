@@ -43,7 +43,7 @@ namespace FolderTools.Core
             return result;
         }
 
-        /// <summary>Converts a 3- or 4-digit octal mode to SFTP permission bits.</summary>
+        /// <summary>Validates an octal mode and returns its digits as the integer expected by SSH.NET (for example, 0755 becomes 755).</summary>
         public static bool TryParseMode(string? text, out short mode)
         {
             mode = 0;
@@ -57,8 +57,8 @@ namespace FolderTools.Core
 
             try
             {
-                int parsed = Convert.ToInt32(value, 8);
-                if (parsed < 0 || parsed > Convert.ToInt32("777", 8))
+                int parsed = Convert.ToInt32(value, 10);
+                if (parsed < 0 || parsed > 777)
                 {
                     return false;
                 }

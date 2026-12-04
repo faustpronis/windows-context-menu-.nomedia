@@ -1025,6 +1025,18 @@ namespace FolderTools.App
         public override string ToString() => Name;
     }
 
+    internal sealed class SftpRemoteEntry
+    {
+        public SftpRemoteEntry(string name, string fullName, bool isDirectory, int userId, int groupId)
+        { Name = name; FullName = fullName; IsDirectory = isDirectory; UserId = userId; GroupId = groupId; }
+        public string Name { get; }
+        public string FullName { get; }
+        public bool IsDirectory { get; }
+        public int UserId { get; }
+        public int GroupId { get; }
+        public override string ToString() => IsDirectory ? Name + "/" : Name;
+    }
+
     internal sealed class SftpDirectoryBrowserSession : IDisposable
     {
         private readonly SftpClient _client;
@@ -1058,6 +1070,51 @@ namespace FolderTools.App
                 .Select(entry => new SftpRemoteDirectory(entry.Name, entry.FullName))
                 .OrderBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
+        }
+
+        public IReadOnlyList<SftpRemoteEntry> ListEntries(string path)
+        {
+            string normalized = NormalizeBrowserPath(path);
+            if (!_client.Exists(normalized) || !_client.GetAttributes(normalized).IsDirectory)
+                throw new DirectoryNotFoundException("Удалённая папка не найдена: " + normalized);
+            return _client.ListDirectory(normalized)
+                .Where(entry => entry.Name != "." && entry.Name != "..")
+                .Select(entry => new SftpRemoteEntry(entry.Name, entry.FullName, entry.IsDirectory, entry.Attributes.UserId, entry.Attributes.GroupId))
+                .OrderByDescending(entry => entry.IsDirectory).ThenBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        public string CreateDirectory(string parent, string name)
+        {
+            ValidateBrowserLeaf(name);
+            string path = JoinBrowserPath(parent, name);
+            if (_client.Exists(path)) throw new IOException("Элемент уже существует: " + path);
+            _client.CreateDirectory(path);
+            return path;
+        }
+
+        public void DeleteEntry(SftpRemoteEntry entry)
+        {
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            if (entry.IsDirectory) _client.DeleteDirectory(entry.FullName); // SFTP/RFC operation is non-recursive.
+            else _client.DeleteFile(entry.FullName);
+        }
+
+        private string NormalizeBrowserPath(string path)
+        {
+            string normalized = (path ?? string.Empty).Trim().Replace('\\', '/');
+            return normalized.Length == 0 ? _client.WorkingDirectory : normalized;
+        }
+
+        private string JoinBrowserPath(string parent, string child)
+        {
+            string normalized = NormalizeBrowserPath(parent).TrimEnd('/');
+            return (normalized.Length == 0 ? "/" : normalized + "/") + child;
+        }
+
+        private static void ValidateBrowserLeaf(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name) || name == "." || name == ".." || name.IndexOfAny(new[] { '/', '\\' }) >= 0)
+                throw new ArgumentException("Введите только имя папки, без пути.", nameof(name));
         }
 
         public string GetDirectorySummary(string path)

@@ -23,9 +23,10 @@ namespace FolderTools.Tests
         }
 
         [Theory]
-        [InlineData("0644", 420)]
-        [InlineData("755", 493)]
-        [InlineData("0700", 448)]
+        [InlineData("0644", 644)]
+        [InlineData("755", 755)]
+        [InlineData("0700", 700)]
+        [InlineData("0777", 777)]
         public void TryParseMode_AcceptsOctalPermissions(string text, short expected)
         {
             Assert.True(SftpPermissionRules.TryParseMode(text, out short mode));
