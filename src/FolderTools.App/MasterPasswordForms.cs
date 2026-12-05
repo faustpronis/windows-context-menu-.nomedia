@@ -30,7 +30,18 @@ namespace FolderTools.App
             _password.Dock = DockStyle.Top;
             _password.UseSystemPasswordChar = true;
             var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
-            var ok = new Button { Text = "Разблокировать", Width = 125, Height = 28, DialogResult = DialogResult.OK };
+            var ok = new Button { Text = "Разблокировать", Width = 125, Height = 28 };
+            ok.Click += (s, e) =>
+            {
+                if (string.IsNullOrWhiteSpace(_password.Text))
+                {
+                    MessageBox.Show(this, "Введите мастер-пароль. Пароль rclone для этой операции не требуется.",
+                        "FolderTools — мастер-пароль", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                DialogResult = DialogResult.OK;
+                Close();
+            };
             var cancel = new Button { Text = "Отмена", Width = 90, Height = 28, DialogResult = DialogResult.Cancel };
             buttons.Controls.Add(cancel);
             buttons.Controls.Add(ok);

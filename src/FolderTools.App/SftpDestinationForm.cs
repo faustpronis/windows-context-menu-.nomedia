@@ -528,8 +528,10 @@ namespace FolderTools.App
 
             bool usernameChanged = !string.Equals(_username.Text.Trim(), _editedDestination.SftpUsername ?? _credentials.Username, StringComparison.Ordinal);
             bool portableExists = !string.IsNullOrWhiteSpace(edited.SftpPasswordEncrypted);
-            bool needsPortableWrite = _password.Text.Length > 0 || usernameChanged ||
-                                      (!portableExists && _credentials.State == SftpCredentialState.Available);
+            // Editing paths, host-key fingerprints or fallback endpoints must not force
+            // an unchanged legacy credential into portable encryption. In particular,
+            // that would unexpectedly require a master password merely to save fallbacks.
+            bool needsPortableWrite = _password.Text.Length > 0 || usernameChanged;
             if (needsPortableWrite)
             {
                 string password = _password.Text;
@@ -541,8 +543,10 @@ namespace FolderTools.App
                     return;
                 }
 
-                string? masterPassword = _masterPasswordOverride ?? SftpCredentialStore.GetLocalMasterPassword();
-                if (masterPassword == null)
+                string? masterPassword = !string.IsNullOrWhiteSpace(MasterPasswordUsed) ? MasterPasswordUsed :
+                    !string.IsNullOrWhiteSpace(_masterPasswordOverride) ? _masterPasswordOverride :
+                    SftpCredentialStore.GetLocalMasterPassword();
+                if (string.IsNullOrWhiteSpace(masterPassword))
                 {
                     if (_hasExistingPortableCredentials)
                     {
@@ -554,10 +558,10 @@ namespace FolderTools.App
                     masterPassword = MasterPasswordEntryForm.Prompt(this, null,
                         "Введите новый мастер-пароль. Для управления им и подсказкой откройте вкладку «Прочее».");
                 }
-                if (masterPassword == null) return;
+                if (string.IsNullOrWhiteSpace(masterPassword)) return;
                 try
                 {
-                    SftpCredentialStore.SavePortable(edited, _username.Text.Trim(), password, masterPassword);
+                    SftpCredentialStore.SavePortable(edited, _username.Text.Trim(), password, masterPassword!);
                     MasterPasswordUsed = masterPassword;
                 }
                 catch (Exception ex)
