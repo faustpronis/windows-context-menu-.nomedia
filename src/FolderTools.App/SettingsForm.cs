@@ -929,7 +929,8 @@ namespace FolderTools.App
         private void ManageMasterPassword()
         {
             Destination[] sftp = _working.Destinations.Where(d => d.Type == DestinationType.Sftp).ToArray();
-            bool hasEncrypted = sftp.Any(d => !string.IsNullOrWhiteSpace(d.SftpPasswordEncrypted));
+            bool hasEncrypted = sftp.Any(d => !string.IsNullOrWhiteSpace(d.SftpPasswordEncrypted) ||
+                d.SftpFallbacks.Any(e => !string.IsNullOrWhiteSpace(e.PasswordEncrypted)));
             using (var form = new MasterPasswordSetupForm(_working.MasterPasswordHint, hasEncrypted))
             {
                 if (form.ShowDialog(this) != DialogResult.OK) return;
@@ -945,6 +946,7 @@ namespace FolderTools.App
                 }
 
                 var prepared = new List<Tuple<Destination, string, string>>();
+                var preparedFallbacks = new List<Tuple<SftpEndpoint, string>>();
                 try
                 {
                     foreach (Destination destination in sftp)
@@ -967,6 +969,15 @@ namespace FolderTools.App
 
                         if (!string.IsNullOrWhiteSpace(username) && password != null)
                             prepared.Add(Tuple.Create(destination, username!, password));
+
+                        foreach (SftpEndpoint endpoint in destination.SftpFallbacks)
+                        {
+                            if (!string.IsNullOrWhiteSpace(endpoint.PasswordEncrypted))
+                            {
+                                string fallbackPassword = PortableCredentialCrypto.Decrypt(endpoint.PasswordEncrypted!, form.CurrentPassword);
+                                preparedFallbacks.Add(Tuple.Create(endpoint, fallbackPassword));
+                            }
+                        }
                     }
                 }
                 catch (System.Security.Cryptography.CryptographicException ex)
@@ -987,6 +998,10 @@ namespace FolderTools.App
                     item.Item1.SftpUsername = item.Item2;
                     item.Item1.SftpPasswordEncrypted = item.Item3;
                 }
+                var encryptedFallbacks = preparedFallbacks.Select(item => Tuple.Create(item.Item1,
+                    PortableCredentialCrypto.Encrypt(item.Item2, form.NewPassword))).ToList();
+                foreach (Tuple<SftpEndpoint, string> item in encryptedFallbacks)
+                    item.Item1.PasswordEncrypted = item.Item2;
 
                 _working.MasterPasswordHint = form.Hint;
                 _pendingMasterPassword = form.NewPassword;
@@ -1085,7 +1100,8 @@ namespace FolderTools.App
         }
 
         private bool HasPortableSftpCredentials => _working.Destinations.Any(d =>
-            d.Type == DestinationType.Sftp && !string.IsNullOrWhiteSpace(d.SftpPasswordEncrypted));
+            d.Type == DestinationType.Sftp && (!string.IsNullOrWhiteSpace(d.SftpPasswordEncrypted) ||
+                d.SftpFallbacks.Any(e => !string.IsNullOrWhiteSpace(e.PasswordEncrypted))));
 
         private void EditRemoteConnection()
         {

@@ -45,7 +45,12 @@ namespace FolderTools.Tests
                 SftpHostKeyFingerprint = "SHA256:known-host-key",
                 SftpFallbacks = new List<SftpEndpoint>
                 {
-                    new SftpEndpoint { Host = "10.0.0.8", Port = 22, HostKeyFingerprint = "SHA256:backup-key" }
+                    new SftpEndpoint
+                    {
+                        Host = "10.0.0.8", Port = 22, HostKeyFingerprint = "SHA256:backup-key",
+                        RemotePath = "/mnt/backups", Username = "backup-user",
+                        PasswordEncrypted = "ft1$600000$backup-payload"
+                    }
                 },
                 SftpChmodExtensions = new List<string> { ".sh", ".py" },
                 SftpChmodMode = "0755",
@@ -65,6 +70,9 @@ namespace FolderTools.Tests
             Assert.Equal("SHA256:known-host-key", destination.SftpHostKeyFingerprint);
             Assert.Equal("10.0.0.8", Assert.Single(destination.SftpFallbacks).Host);
             Assert.Equal("SHA256:backup-key", destination.SftpFallbacks[0].HostKeyFingerprint);
+            Assert.Equal("/mnt/backups", destination.SftpFallbacks[0].RemotePath);
+            Assert.Equal("backup-user", destination.SftpFallbacks[0].Username);
+            Assert.Equal("ft1$600000$backup-payload", destination.SftpFallbacks[0].PasswordEncrypted);
             Assert.Equal(new[] { ".sh", ".py" }, destination.SftpChmodExtensions);
             Assert.Equal("0755", destination.SftpChmodMode);
             Assert.Equal("backup-user", destination.SftpUsername);
@@ -221,6 +229,21 @@ namespace FolderTools.Tests
         }
 
         [Fact]
+        public void ReadSftpFallbacks_LegacyAddressWithoutOverridesRemainsValid()
+        {
+            const string legacy = "{\"destinations\":[{\"id\":\"r1\",\"name\":\"Remote\",\"type\":\"sftp\",\"sftpHost\":\"main.example\",\"sftpPort\":22,\"sftpRemotePath\":\"/data\",\"sftpFallbacks\":[{\"host\":\"backup.example\",\"port\":2222,\"hostKeyFingerprint\":\"SHA256:backup\"}]}]}";
+            Destination restored = Assert.Single(SettingsStore.FromJson(JsonNode.Parse(legacy) as JsonObject).Destinations);
+            SftpEndpoint fallback = Assert.Single(restored.SftpFallbacks);
+
+            Assert.Equal("backup.example", fallback.Host);
+            Assert.Equal(2222, fallback.Port);
+            Assert.Equal("SHA256:backup", fallback.HostKeyFingerprint);
+            Assert.Null(fallback.Username);
+            Assert.Null(fallback.PasswordEncrypted);
+            Assert.Null(fallback.RemotePath);
+        }
+
+        [Fact]
         public void Clone_CopiesSftpFallbacksAndChmodCollectionsIndependently()
         {
             var original = new Destination("remote-1", "Backup", string.Empty, new[] { "*.zip" })
@@ -228,7 +251,11 @@ namespace FolderTools.Tests
                 Type = DestinationType.Sftp,
                 SftpFallbacks = new List<SftpEndpoint>
                 {
-                    new SftpEndpoint { Host = "backup.example", Port = 2222, HostKeyFingerprint = "SHA256:backup" }
+                    new SftpEndpoint
+                    {
+                        Host = "backup.example", Port = 2222, HostKeyFingerprint = "SHA256:backup",
+                        RemotePath = "/data", Username = "backup-user", PasswordEncrypted = "ciphertext"
+                    }
                 },
                 SftpChmodExtensions = new List<string> { ".sh" },
                 SftpChmodMode = "0755",
@@ -241,8 +268,12 @@ namespace FolderTools.Tests
             clone.SftpChmodExtensions.Add(".py");
 
             Assert.Equal("backup.example", original.SftpFallbacks[0].Host);
+            clone.SftpFallbacks[0].PasswordEncrypted = "changed";
+            Assert.Equal("ciphertext", original.SftpFallbacks[0].PasswordEncrypted);
             Assert.Equal(new[] { ".sh" }, original.SftpChmodExtensions);
             Assert.Equal("SHA256:backup", clone.SftpFallbacks[0].HostKeyFingerprint);
+            Assert.Equal("/data", clone.SftpFallbacks[0].RemotePath);
+            Assert.Equal("backup-user", clone.SftpFallbacks[0].Username);
             Assert.Equal("0755", clone.SftpChmodMode);
             Assert.Equal("portable-user", clone.SftpUsername);
             Assert.Equal("encrypted-value", clone.SftpPasswordEncrypted);

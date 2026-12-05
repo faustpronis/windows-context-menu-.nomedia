@@ -128,6 +128,64 @@ namespace FolderTools.App
         public static string? GetLocalMasterPassword() => WindowsCredentialManager.ReadMasterPassword();
         public static void SaveLocalMasterPassword(string password) => WindowsCredentialManager.SaveMasterPassword(password);
 
+        /// <summary>Builds the primary-first ordered profiles used by transfers and remote browsing.</summary>
+        public static List<SftpEndpointProfile> ResolveEndpointProfiles(
+            Destination destination,
+            SftpCredentialLookup primary,
+            string? hint,
+            IWin32Window? owner)
+        {
+            if (destination == null) throw new ArgumentNullException(nameof(destination));
+            if (primary == null || primary.State != SftpCredentialState.Available || primary.Username == null || primary.Password == null)
+                throw new InvalidOperationException("Учётные данные основного SFTP-подключения недоступны.");
+
+            var profiles = new List<SftpEndpointProfile>();
+            var primaryEndpoint = new SftpEndpoint
+            {
+                Host = destination.SftpHost ?? string.Empty,
+                Port = destination.SftpPort,
+                HostKeyFingerprint = destination.SftpHostKeyFingerprint,
+                IsPrimary = true
+            };
+            profiles.Add(new SftpEndpointProfile(primaryEndpoint, primary.Username, primary.Password, destination.SftpRemotePath ?? string.Empty));
+
+            string? master = null;
+            foreach (SftpEndpoint fallback in destination.SftpFallbacks ?? new List<SftpEndpoint>())
+            {
+                if (string.IsNullOrWhiteSpace(fallback.Host) || fallback.Port < 1 || fallback.Port > 65535) continue;
+                string username = string.IsNullOrWhiteSpace(fallback.Username) ? primary.Username : fallback.Username!;
+                string password = primary.Password;
+                if (!string.IsNullOrWhiteSpace(fallback.PasswordEncrypted))
+                {
+                    master ??= WindowsCredentialManager.ReadMasterPassword();
+                    if (master == null)
+                    {
+                        master = MasterPasswordEntryForm.Prompt(owner, hint);
+                        if (master == null) throw new InvalidOperationException("Разблокирование пароля резервного SFTP-адреса отменено.");
+                    }
+                    try
+                    {
+                        password = PortableCredentialCrypto.Decrypt(fallback.PasswordEncrypted!, master);
+                        WindowsCredentialManager.SaveMasterPassword(master);
+                    }
+                    catch (CryptographicException)
+                    {
+                        string? retry = MasterPasswordEntryForm.Prompt(owner, hint,
+                            "Не удалось расшифровать пароль резервного SFTP-адреса. Проверьте мастер-пароль.");
+                        if (retry == null) throw new InvalidOperationException("Не удалось разблокировать пароль резервного SFTP-адреса.");
+                        password = PortableCredentialCrypto.Decrypt(fallback.PasswordEncrypted!, retry);
+                        master = retry;
+                        WindowsCredentialManager.SaveMasterPassword(retry);
+                    }
+                }
+
+                profiles.Add(new SftpEndpointProfile(
+                    fallback.Clone(), username, password,
+                    string.IsNullOrWhiteSpace(fallback.RemotePath) ? destination.SftpRemotePath ?? string.Empty : fallback.RemotePath!));
+            }
+            return profiles;
+        }
+
         /// <summary>Forgets cached secrets on this Windows account only; portable ciphertext is not changed.</summary>
         public static void ForgetLocal(IEnumerable<Destination> destinations)
         {

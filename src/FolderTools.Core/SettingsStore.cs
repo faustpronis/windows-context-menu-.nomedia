@@ -148,6 +148,9 @@ namespace FolderTools.Core
                         {
                             backup.Add("hostKeyFingerprint", endpoint.HostKeyFingerprint);
                         }
+                        if (!string.IsNullOrWhiteSpace(endpoint.RemotePath)) backup.Add("remotePath", endpoint.RemotePath);
+                        if (!string.IsNullOrWhiteSpace(endpoint.Username)) backup.Add("username", endpoint.Username);
+                        if (!string.IsNullOrWhiteSpace(endpoint.PasswordEncrypted)) backup.Add("passwordEncrypted", endpoint.PasswordEncrypted);
 
                         fallbacks.Add(backup);
                     }
@@ -367,7 +370,10 @@ namespace FolderTools.Core
                         {
                             Host = host,
                             Port = port,
-                            HostKeyFingerprint = endpoint.GetString("hostKeyFingerprint")
+                            HostKeyFingerprint = endpoint.GetString("hostKeyFingerprint"),
+                            RemotePath = endpoint.GetString("remotePath"),
+                            Username = endpoint.GetString("username"),
+                            PasswordEncrypted = endpoint.GetString("passwordEncrypted")
                         });
                     }
                 }

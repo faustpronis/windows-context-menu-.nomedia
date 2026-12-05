@@ -18,18 +18,26 @@ namespace FolderTools.Core
         Cloud
     }
 
-    /// <summary>An additional SFTP address for the same destination and credentials.</summary>
+    /// <summary>An ordered alternate SFTP endpoint with optional per-server credentials and target path.</summary>
     public sealed class SftpEndpoint
     {
         public string Host { get; set; } = string.Empty;
         public int Port { get; set; } = 22;
         public string? HostKeyFingerprint { get; set; }
+        public string? RemotePath { get; set; }
+        public string? Username { get; set; }
+        public string? PasswordEncrypted { get; set; }
         /// <summary>Runtime marker; primary endpoint is persisted in Destination's legacy fields.</summary>
         public bool IsPrimary { get; set; }
 
         public SftpEndpoint Clone()
         {
-            return new SftpEndpoint { Host = Host, Port = Port, HostKeyFingerprint = HostKeyFingerprint, IsPrimary = IsPrimary };
+            return new SftpEndpoint
+            {
+                Host = Host, Port = Port, HostKeyFingerprint = HostKeyFingerprint,
+                RemotePath = RemotePath, Username = Username, PasswordEncrypted = PasswordEncrypted,
+                IsPrimary = IsPrimary
+            };
         }
     }
 

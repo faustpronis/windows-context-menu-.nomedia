@@ -14,7 +14,8 @@ namespace FolderTools.App
         private readonly TextBox _name = new TextBox();
         private readonly TextBox _host = new TextBox();
         private readonly NumericUpDown _port = new NumericUpDown();
-        private readonly TextBox _fallbacks = new TextBox();
+        private readonly Button _manageFallbacks = new Button();
+        private readonly Label _fallbackSummary = new Label();
         private readonly TextBox _remotePath = new TextBox();
         private readonly TextBox _startPath = new TextBox();
         private readonly TextBox _username = new TextBox();
@@ -88,12 +89,16 @@ namespace FolderTools.App
             _port.Width = 110;
             AddRow(layout, 2, "Порт:", _port);
 
-            _fallbacks.Multiline = true;
-            _fallbacks.AcceptsReturn = true;
-            _fallbacks.ScrollBars = ScrollBars.Vertical;
-            _fallbacks.Dock = DockStyle.Fill;
             layout.Controls.Add(new Label { Text = "Резервные адреса:", AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Top, Margin = new Padding(3, 7, 3, 3) }, 0, 3);
-            layout.Controls.Add(_fallbacks, 1, 3);
+            var fallbackRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
+            fallbackRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 190));
+            fallbackRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            _manageFallbacks.Text = "Настроить адреса…"; _manageFallbacks.Dock = DockStyle.Fill;
+            _manageFallbacks.Click += (s, e) => ManageFallbacks();
+            _fallbackSummary.Dock = DockStyle.Fill; _fallbackSummary.TextAlign = ContentAlignment.MiddleLeft;
+            _fallbackSummary.ForeColor = Color.FromArgb(70, 70, 70);
+            fallbackRow.Controls.Add(_manageFallbacks, 0, 0); fallbackRow.Controls.Add(_fallbackSummary, 1, 0);
+            layout.Controls.Add(fallbackRow, 1, 3);
 
             var remotePathRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
             remotePathRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -155,8 +160,7 @@ namespace FolderTools.App
             var note = new Label
             {
                 Dock = DockStyle.Fill,
-                Text = "Резервные адреса — по одному на строке: host или host:port; без порта используется основной порт. " +
-                       "При отправке подключения проверяются параллельно, используется первый доступный с доверенным SSH-ключом и доступом к папке.\r\n" +
+                Text = "Основной сервер проверяется первым; дополнительные серверы пробуются последовательно в заданном приоритете. Для каждого можно задать отдельные порт, логин, пароль и удалённый путь.\r\n" +
                        "Для chmod укажите расширения через запятую (например, .sh, .py) и режим 0644/0755. Права меняются после проверки загрузки, до публикации файла.",
                 ForeColor = Color.FromArgb(70, 70, 70),
                 AutoSize = false
@@ -198,11 +202,7 @@ namespace FolderTools.App
             _name.Text = _editedDestination.Name;
             _host.Text = _editedDestination.SftpHost ?? string.Empty;
             _port.Value = _editedDestination.SftpPort < 1 || _editedDestination.SftpPort > 65535 ? 22 : _editedDestination.SftpPort;
-            int primaryPort = Decimal.ToInt32(_port.Value);
-            _fallbacks.Lines = (_editedDestination.SftpFallbacks ?? new List<SftpEndpoint>())
-                .Where(e => !string.IsNullOrWhiteSpace(e.Host))
-                .Select(e => FormatEndpoint(e, primaryPort))
-                .ToArray();
+            UpdateFallbackSummary();
             _remotePath.Text = _editedDestination.SftpRemotePath ?? string.Empty;
             _startPath.Text = _editedDestination.SftpStartPath ?? string.Empty;
             _username.Text = _credentials.State == SftpCredentialState.Available
@@ -216,15 +216,42 @@ namespace FolderTools.App
             UpdateCredentialStatus();
         }
 
-        private static string FormatEndpoint(SftpEndpoint endpoint, int primaryPort)
+        private void UpdateFallbackSummary()
         {
-            string host = endpoint.Host ?? string.Empty;
-            if (host.IndexOf(':') >= 0 && !host.StartsWith("[", StringComparison.Ordinal))
-            {
-                host = "[" + host + "]";
-            }
+            int count = (_editedDestination.SftpFallbacks ?? new List<SftpEndpoint>()).Count(e => !string.IsNullOrWhiteSpace(e.Host));
+            _fallbackSummary.Text = count == 0 ? "Резервные адреса не добавлены" : "Настроено серверов: " + count;
+        }
 
-            return endpoint.Port == primaryPort ? host : host + ":" + endpoint.Port;
+        private void ManageFallbacks()
+        {
+            try
+            {
+                Destination edited = GetEditedDestination();
+                SftpCredentialLookup credentials = ResolveCredentialsForAction();
+                if (credentials.State != SftpCredentialState.Available)
+                {
+                    MessageBox.Show(this, "Сначала укажите или разблокируйте учётные данные основного SFTP-сервера.", Text,
+                        MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                bool hasPortable = _hasExistingPortableCredentials ||
+                    !string.IsNullOrWhiteSpace(edited.SftpPasswordEncrypted) ||
+                    edited.SftpFallbacks.Any(e => !string.IsNullOrWhiteSpace(e.PasswordEncrypted));
+                using (var form = new SftpFallbacksForm(edited, edited.SftpFallbacks,
+                    credentials.Username ?? string.Empty, credentials.Password ?? string.Empty,
+                    _masterPasswordOverride, _masterPasswordHint, hasPortable, ConfirmUnknownHostKey))
+                {
+                    if (form.ShowDialog(this) != DialogResult.OK) return;
+                    _editedDestination.SftpFallbacks = form.Endpoints.Select(e => e.Clone()).ToList();
+                    MasterPasswordUsed = form.MasterPasswordUsed ?? MasterPasswordUsed;
+                    UpdateFallbackSummary();
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Не удалось открыть список резервных серверов:\r\n" + ex.Message, Text,
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
 
         private SftpCredentialLookup LookupCredentials()
@@ -283,7 +310,7 @@ namespace FolderTools.App
             _editedDestination.SftpPort = newPort;
             _editedDestination.SftpRemotePath = _remotePath.Text.Trim();
             _editedDestination.SftpStartPath = _startPath.Text.Trim();
-            _editedDestination.SftpFallbacks = ParseFallbacks(_fallbacks.Lines, newPort, _editedDestination.SftpFallbacks);
+            _editedDestination.SftpFallbacks = (_editedDestination.SftpFallbacks ?? new List<SftpEndpoint>()).Select(e => e.Clone()).ToList();
             _editedDestination.SftpChmodExtensions = SftpPermissionRules.ParseExtensions(_chmodExtensions.Text).ToList();
             if (!SftpPermissionRules.TryParseMode(_chmodMode.Text, out _))
             {
@@ -293,80 +320,6 @@ namespace FolderTools.App
             return _editedDestination;
         }
 
-        private static List<SftpEndpoint> ParseFallbacks(IEnumerable<string> lines, int defaultPort, IEnumerable<SftpEndpoint>? previous)
-        {
-            var result = new List<SftpEndpoint>();
-            var old = (previous ?? Enumerable.Empty<SftpEndpoint>()).ToList();
-            foreach (string raw in lines ?? Enumerable.Empty<string>())
-            {
-                string line = (raw ?? string.Empty).Trim();
-                if (line.Length == 0)
-                {
-                    continue;
-                }
-
-                string host;
-                int port = defaultPort;
-                if (line[0] == '[')
-                {
-                    int close = line.IndexOf(']');
-                    if (close < 2)
-                    {
-                        throw new FormatException("Некорректный IPv6 резервный адрес: " + line);
-                    }
-                    host = line.Substring(1, close - 1);
-                    string suffix = line.Substring(close + 1);
-                    if (suffix.Length > 0)
-                    {
-                        if (suffix[0] != ':' || !int.TryParse(suffix.Substring(1), out port))
-                        {
-                            throw new FormatException("Некорректный порт в резервном адресе: " + line);
-                        }
-                    }
-                }
-                else
-                {
-                    int firstColon = line.IndexOf(':');
-                    int lastColon = line.LastIndexOf(':');
-                    if (firstColon >= 0 && firstColon == lastColon)
-                    {
-                        host = line.Substring(0, firstColon).Trim();
-                        if (!int.TryParse(line.Substring(firstColon + 1), out port))
-                        {
-                            throw new FormatException("Некорректный порт в резервном адресе: " + line);
-                        }
-                    }
-                    else
-                    {
-                        host = line;
-                    }
-                }
-
-                host = host.Trim();
-                if (host.Length == 0 || port < 1 || port > 65535)
-                {
-                    throw new FormatException("Некорректный резервный адрес: " + line);
-                }
-                if (result.Any(e => e.Port == port && string.Equals(e.Host, host, StringComparison.OrdinalIgnoreCase)))
-                {
-                    continue;
-                }
-                if (result.Count >= 7)
-                {
-                    throw new FormatException("Можно указать не более семи резервных адресов.");
-                }
-
-                SftpEndpoint? match = old.FirstOrDefault(e => e.Port == port && string.Equals(e.Host, host, StringComparison.OrdinalIgnoreCase));
-                result.Add(new SftpEndpoint
-                {
-                    Host = host,
-                    Port = port,
-                    HostKeyFingerprint = match?.HostKeyFingerprint
-                });
-            }
-
-            return result;
-        }
 
         private void BrowseRemoteFolder()
         {
@@ -382,16 +335,16 @@ namespace FolderTools.App
                 SftpCredentialLookup credentials = ResolveCredentialsForAction();
                 string username = credentials.Username ?? _username.Text.Trim();
                 string password = credentials.Password ?? string.Empty;
+                List<SftpEndpointProfile> profiles = SftpCredentialStore.ResolveEndpointProfiles(edited, credentials, _masterPasswordHint, this);
 
                 using (SftpDirectoryBrowserSession session = SftpTransferService.OpenDirectoryBrowser(
                     edited,
                     username,
                     password,
-                    ConfirmUnknownHostKey))
+                    ConfirmUnknownHostKey,
+                    profiles))
                 {
-                    string initialPath = chooseStartPath
-                        ? (_startPath.Text.Trim().Length == 0 ? edited.SftpStartPath ?? string.Empty : _startPath.Text.Trim())
-                        : edited.SftpRemotePath ?? string.Empty;
+                    string initialPath = chooseStartPath ? _startPath.Text.Trim() : string.Empty;
                     using (var browser = new SftpRemoteFolderBrowserForm(session, initialPath, edited.SftpBookmarks))
                     {
                         if (browser.ShowDialog(this) == DialogResult.OK)
@@ -408,7 +361,7 @@ namespace FolderTools.App
                             }
                             _editedDestination.SftpBookmarks = browser.Bookmarks.Select(b => b.Clone()).ToList();
                             _editedDestination.SftpHostKeyFingerprint = edited.SftpHostKeyFingerprint;
-                            _editedDestination.SftpFallbacks = edited.SftpFallbacks;
+                            _editedDestination.SftpFallbacks = edited.SftpFallbacks.Select(e => e.Clone()).ToList();
                             _remoteBrowseSucceeded = true;
                         }
                     }
@@ -433,7 +386,7 @@ namespace FolderTools.App
             _destination.SftpStartPath = _startPath.Text.Trim();
             _destination.SftpBookmarks = _editedDestination.SftpBookmarks.Select(b => b.Clone()).ToList();
             _destination.SftpHostKeyFingerprint = _editedDestination.SftpHostKeyFingerprint;
-            _destination.SftpFallbacks = _editedDestination.SftpFallbacks;
+            _destination.SftpFallbacks = _editedDestination.SftpFallbacks.Select(e => e.Clone()).ToList();
             return true;
         }
 
@@ -441,7 +394,7 @@ namespace FolderTools.App
         {
             TestConnection();
             _destination.SftpHostKeyFingerprint = _editedDestination.SftpHostKeyFingerprint;
-            _destination.SftpFallbacks = _editedDestination.SftpFallbacks;
+            _destination.SftpFallbacks = _editedDestination.SftpFallbacks.Select(e => e.Clone()).ToList();
         }
 
         private void TestConnection()
@@ -452,42 +405,62 @@ namespace FolderTools.App
                 SftpCredentialLookup credentials = ResolveCredentialsForAction();
                 string username = credentials.Username ?? _username.Text.Trim();
                 string password = credentials.Password ?? string.Empty;
-
-                SftpConnectionTestReport report = SftpTransferService.TestConnectionDetailed(
-                    edited, username, password, ConfirmUnknownHostKey);
-
-                if (report.DirectoryMissing && report.ConnectionSucceeded &&
-                    MessageBox.Show(this,
-                        "Сервер доступен, но удалённая папка не существует:\r\n" + edited.SftpRemotePath +
-                        "\r\n\r\nСоздать эту папку (и отсутствующие родительские папки)?",
-                        "SFTP — папка не найдена", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                List<SftpEndpointProfile> profiles = SftpCredentialStore.ResolveEndpointProfiles(edited, credentials, _masterPasswordHint, this);
+                var summaries = new List<string>();
+                bool allPassed = profiles.Count > 0;
+                foreach (SftpEndpointProfile profile in profiles)
                 {
-                    try
+                    SftpConnectionTestReport report = SftpTransferService.TestConnectionDetailed(
+                        edited, profile.Username, profile.Password, ConfirmUnknownHostKey, new[] { profile });
+                    if (report.DirectoryMissing && report.ConnectionSucceeded &&
+                        MessageBox.Show(this,
+                            "Сервер «" + profile.DisplayName + "» доступен, но его удалённая папка не существует:\r\n" + profile.RemotePath +
+                            "\r\n\r\nСоздать эту папку (и отсутствующие родительские папки)?",
+                            "SFTP — папка не найдена", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                     {
-                        SftpTransferService.CreateRemoteDirectory(edited, username, password, ConfirmUnknownHostKey);
-                        report = SftpTransferService.TestConnectionDetailed(edited, username, password, ConfirmUnknownHostKey);
+                        try
+                        {
+                            Destination create = edited.Clone();
+                            create.SftpHost = profile.Endpoint.Host; create.SftpPort = profile.Endpoint.Port;
+                            create.SftpRemotePath = profile.RemotePath; create.SftpHostKeyFingerprint = profile.Endpoint.HostKeyFingerprint;
+                            create.SftpFallbacks = new List<SftpEndpoint>();
+                            SftpTransferService.CreateRemoteDirectory(create, profile.Username, profile.Password, ConfirmUnknownHostKey);
+                            report = SftpTransferService.TestConnectionDetailed(edited, profile.Username, profile.Password,
+                                ConfirmUnknownHostKey, new[] { profile });
+                        }
+                        catch (Exception createError) { report.DirectoryMessage += "\r\nНе удалось создать папку: " + createError.Message; }
                     }
-                    catch (Exception createError)
-                    {
-                        report.DirectoryMessage += "\r\nНе удалось создать папку: " + createError.Message;
-                    }
+
+                    CopyEndpointFingerprint(edited, profile.Endpoint);
+                    bool passed = report.ConnectionSucceeded && report.DirectoryExists && report.DirectoryReadable && report.DirectoryWritable;
+                    allPassed &= passed;
+                    string role = profile.Endpoint.IsPrimary ? "Основной" : "Резервный";
+                    summaries.Add(role + " сервер " + profile.DisplayName + " (путь " + profile.RemotePath + "):\r\n" + FormatConnectionTestReport(report));
                 }
 
                 _editedDestination.SftpHostKeyFingerprint = edited.SftpHostKeyFingerprint;
-                _editedDestination.SftpFallbacks = edited.SftpFallbacks;
-                bool passed = report.ConnectionSucceeded && report.DirectoryExists &&
-                              report.DirectoryReadable && report.DirectoryWritable;
-                _hostKeyStatus.Text = report.ConnectionSucceeded
-                    ? "Сервер проверен; см. подробный отчёт."
-                    : "Проверка соединения не пройдена.";
-                _hostKeyStatus.ForeColor = passed ? Color.FromArgb(0, 110, 0) : Color.DarkRed;
-                MessageBox.Show(this, FormatConnectionTestReport(report), "Результат проверки SFTP",
-                    MessageBoxButtons.OK, passed ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                _editedDestination.SftpFallbacks = edited.SftpFallbacks.Select(e => e.Clone()).ToList();
+                _hostKeyStatus.Text = allPassed ? "Все серверы проверены успешно." : "Проверка одного или нескольких серверов не пройдена.";
+                _hostKeyStatus.ForeColor = allPassed ? Color.FromArgb(0, 110, 0) : Color.DarkRed;
+                MessageBox.Show(this, string.Join("\r\n\r\n", summaries), "Результаты проверки SFTP",
+                    MessageBoxButtons.OK, allPassed ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             }
             catch (Exception ex)
             {
                 MessageBox.Show(this, "Не удалось проверить SFTP-подключение:\n" + ex.Message, "FolderTools", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+        }
+
+        private static void CopyEndpointFingerprint(Destination destination, SftpEndpoint endpoint)
+        {
+            if (endpoint.IsPrimary)
+            {
+                destination.SftpHostKeyFingerprint = endpoint.HostKeyFingerprint;
+                return;
+            }
+            SftpEndpoint? target = destination.SftpFallbacks.FirstOrDefault(e => e.Port == endpoint.Port &&
+                string.Equals(e.Host, endpoint.Host, StringComparison.OrdinalIgnoreCase));
+            if (target != null) target.HostKeyFingerprint = endpoint.HostKeyFingerprint;
         }
 
         private SftpCredentialLookup ResolveCredentialsForAction()

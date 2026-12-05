@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -14,6 +13,7 @@ namespace FolderTools.App
     internal sealed class SftpTransferProgress
     {
         public string Status { get; set; } = string.Empty;
+        public string ConnectionStatus { get; set; } = string.Empty;
         public string CurrentFile { get; set; } = string.Empty;
         public long FileBytesTransferred { get; set; }
         public long FileBytesTotal { get; set; }
@@ -55,6 +55,16 @@ namespace FolderTools.App
         public string WriteMessage { get; set; } = string.Empty;
     }
 
+    internal sealed class SftpConnectedEndpoint : IDisposable
+    {
+        public SftpConnectedEndpoint(SftpClient client, string remotePath, SftpEndpoint endpoint)
+        { Client = client; RemotePath = remotePath; Endpoint = endpoint; }
+        public SftpClient Client { get; }
+        public string RemotePath { get; }
+        public SftpEndpoint Endpoint { get; }
+        public void Dispose() => Client.Dispose();
+    }
+
     internal sealed class SftpParentMetadata
     {
         public SftpParentMetadata(string permissions, int userId, int groupId)
@@ -68,10 +78,8 @@ namespace FolderTools.App
     }
 
     /// <summary>
-    /// SFTP upload with endpoint failover. Candidate endpoints connect concurrently;
-    /// the first authenticated endpoint with access to the configured directory wins.
-    /// Unknown host keys are never accepted implicitly and are confirmed after the
-    /// initial race, one endpoint at a time.
+    /// SFTP upload with primary-first, sequential endpoint failover.
+    /// Unknown host keys are never accepted implicitly.
     /// </summary>
     internal sealed class SftpTransferService
     {
@@ -85,7 +93,8 @@ namespace FolderTools.App
             Action<SftpTransferProgress>? reportProgress = null,
             CancellationToken cancellationToken = default(CancellationToken),
             SftpTransferOptions? transferOptions = null,
-            Func<string, SftpConflictPolicy?>? chooseConflictPolicy = null)
+            Func<string, SftpConflictPolicy?>? chooseConflictPolicy = null,
+            IReadOnlyList<SftpEndpointProfile>? endpointProfiles = null)
         {
             Validate(destination, username, password, trustUnknownHost);
             if ((destination.SftpChmodExtensions ?? new List<string>()).Count > 0 &&
@@ -128,9 +137,10 @@ namespace FolderTools.App
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                using (SftpClient client = ConnectFastest(destination, username, password, trustUnknownHost, tracker, cancellationToken))
+                using (SftpConnectedEndpoint connected = ConnectFastest(destination, username, password, trustUnknownHost, tracker, cancellationToken, endpointProfiles))
                 {
-                    string targetRoot = NormalizeRemotePath(destination.SftpRemotePath ?? string.Empty);
+                    SftpClient client = connected.Client;
+                    string targetRoot = NormalizeRemotePath(connected.RemotePath);
                     foreach (string source in sources)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -217,21 +227,22 @@ namespace FolderTools.App
             Destination destination,
             string username,
             string password,
-            Func<SftpEndpoint, string, bool> trustUnknownHost)
+            Func<SftpEndpoint, string, bool> trustUnknownHost,
+            IReadOnlyList<SftpEndpointProfile>? endpointProfiles = null)
         {
             var report = new SftpConnectionTestReport();
             try
             {
                 Validate(destination, username, password, trustUnknownHost);
                 Destination connection = destination.Clone();
-                connection.SftpRemotePath = ".";
-                using (SftpClient client = ConnectFastest(connection, username, password, trustUnknownHost, null, CancellationToken.None))
+                using (SftpConnectedEndpoint connected = ConnectFastest(connection, username, password, trustUnknownHost, null, CancellationToken.None, endpointProfiles, validateDirectory: false))
                 {
+                    SftpClient client = connected.Client;
                     CopyHostKeys(connection, destination);
                     report.ConnectionSucceeded = true;
-                    report.ConnectionMessage = "Сервер доступен, SSH-аутентификация прошла.";
+                    report.ConnectionMessage = "Сервер «" + connected.Endpoint.Host + ":" + connected.Endpoint.Port + "» доступен, SSH-аутентификация прошла.";
 
-                    string remotePath = NormalizeRemotePath(destination.SftpRemotePath ?? string.Empty);
+                    string remotePath = NormalizeRemotePath(connected.RemotePath);
                     try
                     {
                         if (!client.Exists(remotePath))
@@ -332,10 +343,11 @@ namespace FolderTools.App
                 Validate(destination, username, password, trustUnknownHost);
                 Destination connection = destination.Clone();
                 connection.SftpRemotePath = ".";
-                using (SftpClient client = ConnectFastest(connection, username, password, trustUnknownHost, null, CancellationToken.None))
+                using (SftpConnectedEndpoint connected = ConnectFastest(connection, username, password, trustUnknownHost, null, CancellationToken.None))
                 {
+                    SftpClient client = connected.Client;
                     CopyHostKeys(connection, destination);
-                    string path = NormalizeRemotePath(destination.SftpRemotePath ?? string.Empty);
+                    string path = NormalizeRemotePath(connected.RemotePath);
                     if (path.Length == 0 || path == ".")
                     {
                         throw new ArgumentException("Не задан путь удалённой папки для создания.");
@@ -422,168 +434,139 @@ namespace FolderTools.App
             Destination destination,
             string username,
             string password,
-            Func<SftpEndpoint, string, bool> trustUnknownHost)
+            Func<SftpEndpoint, string, bool> trustUnknownHost,
+            IReadOnlyList<SftpEndpointProfile>? endpointProfiles = null)
         {
             Destination connection = destination.Clone();
             connection.SftpRemotePath = ".";
             Validate(connection, username, password, trustUnknownHost);
-            SftpClient client = ConnectFastest(connection, username, password, trustUnknownHost, null, CancellationToken.None);
+            SftpConnectedEndpoint connected = ConnectFastest(connection, username, password, trustUnknownHost, null, CancellationToken.None, endpointProfiles);
             destination.SftpHostKeyFingerprint = connection.SftpHostKeyFingerprint;
             destination.SftpFallbacks = connection.SftpFallbacks;
-            return new SftpDirectoryBrowserSession(client);
+            return new SftpDirectoryBrowserSession(connected.Client, connected.RemotePath);
         }
 
-        private static SftpClient ConnectFastest(
+        private static SftpConnectedEndpoint ConnectFastest(
             Destination destination,
             string username,
             string password,
             Func<SftpEndpoint, string, bool> trustUnknownHost,
             ProgressTracker? progress,
-            CancellationToken cancellationToken)
-        {
-            List<SftpEndpoint> endpoints = GetEndpoints(destination);
-            var rejectedUnknownKeys = new HashSet<SftpEndpoint>();
-            var failures = new List<string>();
-
-            while (true)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var unknownFingerprints = new ConcurrentDictionary<SftpEndpoint, string>();
-                using (var raceCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
-                {
-                    List<Task<SftpClient>> tasks = endpoints
-                        .Where(endpoint => !rejectedUnknownKeys.Contains(endpoint))
-                        .Select(endpoint => ConnectCandidateAsync(
-                            destination, endpoint, username, password, unknownFingerprints,
-                            raceCancellation.Token, progress))
-                        .ToList();
-
-                    while (tasks.Count > 0)
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        Task<SftpClient> finished = Task.WhenAny(tasks).GetAwaiter().GetResult();
-                        tasks.Remove(finished);
-                        try
-                        {
-                            SftpClient winner = finished.GetAwaiter().GetResult();
-                            raceCancellation.Cancel();
-                            foreach (Task<SftpClient> remaining in tasks)
-                            {
-                                DisposeWhenComplete(remaining);
-                            }
-                            return winner;
-                        }
-                        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                        {
-                            // Another candidate won the race or its connection was cancelled.
-                        }
-                        catch (Exception ex)
-                        {
-                            failures.Add(ex.Message);
-                        }
-                    }
-                }
-
-                cancellationToken.ThrowIfCancellationRequested();
-                bool savedAnyKey = false;
-                foreach (SftpEndpoint endpoint in endpoints)
-                {
-                    if (!unknownFingerprints.TryGetValue(endpoint, out string? fingerprint) || rejectedUnknownKeys.Contains(endpoint))
-                    {
-                        continue;
-                    }
-
-                    if (trustUnknownHost(endpoint, fingerprint))
-                    {
-                        SaveFingerprint(destination, endpoint, fingerprint);
-                        savedAnyKey = true;
-                    }
-                    else
-                    {
-                        rejectedUnknownKeys.Add(endpoint);
-                        failures.Add(endpoint.Host + ": SSH-ключ не подтверждён пользователем.");
-                    }
-                }
-
-                if (!savedAnyKey)
-                {
-                    string detail = failures.Count == 0 ? "Нет доступных адресов." : string.Join("\n", failures.Distinct());
-                    throw new IOException("Не удалось подключиться ни к одному SFTP-адресу:\n" + detail);
-                }
-            }
-        }
-
-        private static async Task<SftpClient> ConnectCandidateAsync(
-            Destination destination,
-            SftpEndpoint endpoint,
-            string username,
-            string password,
-            ConcurrentDictionary<SftpEndpoint, string> unknownFingerprints,
             CancellationToken cancellationToken,
-            ProgressTracker? progress)
+            IReadOnlyList<SftpEndpointProfile>? endpointProfiles = null,
+            bool validateDirectory = true)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            progress?.Report("Проверка " + endpoint.Host + ":" + endpoint.Port + "…", string.Empty, 0, 0);
-            var client = new SftpClient(endpoint.Host.Trim(), endpoint.Port, username, password)
+            if (endpointProfiles == null && (destination.SftpFallbacks ?? new List<SftpEndpoint>())
+                    .Any(e => !string.IsNullOrWhiteSpace(e.PasswordEncrypted)))
+                throw new InvalidOperationException("Сначала разблокируйте пароль резервного сервера мастер-паролем.");
+            List<SftpEndpointProfile> endpoints = endpointProfiles == null
+                ? BuildDefaultProfiles(destination, username, password)
+                : endpointProfiles.ToList();
+            if (endpoints.Count == 0) throw new IOException("Не настроено ни одного SFTP-адреса.");
+            var failures = new List<string>();
+            var history = new List<string>();
+            for (int index = 0; index < endpoints.Count; index++)
             {
-                OperationTimeout = TimeSpan.FromSeconds(60),
-                KeepAliveInterval = TimeSpan.FromSeconds(15)
-            };
-            client.ConnectionInfo.Timeout = TimeSpan.FromSeconds(30);
-            string? pinnedFingerprint = NormalizeFingerprint(endpoint.HostKeyFingerprint);
-            client.HostKeyReceived += (sender, args) =>
-            {
-                string actual = NormalizeFingerprint(args.FingerPrintSHA256) ?? string.Empty;
-                if (string.IsNullOrEmpty(pinnedFingerprint))
+                cancellationToken.ThrowIfCancellationRequested();
+                SftpEndpointProfile profile = endpoints[index];
+                string role = profile.Endpoint.IsPrimary ? "основной" : "резервный " + index;
+                string status = "Проверяется " + role + " сервер «" + profile.DisplayName + "» (" + (index + 1) + "/" + endpoints.Count + ")…";
+                history.Add(status);
+                progress?.SetConnectionStatus(history);
+                progress?.Report(status, string.Empty, 0, 0);
+                try
                 {
-                    if (!string.IsNullOrEmpty(actual))
+                    SftpConnectedEndpoint connected = ConnectCandidate(
+                        destination, profile, trustUnknownHost, cancellationToken, validateDirectory);
+                    string success = "Подключено к " + role + " серверу «" + profile.DisplayName + "»; используется путь «" + connected.RemotePath + "».";
+                    history.Add(success);
+                    progress?.SetConnectionStatus(history);
+                    progress?.Report(success, string.Empty, 0, 0);
+                    return connected;
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    string failure = role + " сервер «" + profile.DisplayName + "»: " + HumanizeConnectionError(ex);
+                    failures.Add(failure);
+                    history.Add(failure);
+                    progress?.SetConnectionStatus(history);
+                    if (index + 1 < endpoints.Count)
                     {
-                        unknownFingerprints[endpoint] = actual;
+                        string next = "Не удалось подключиться; переключение на следующий адрес «" + endpoints[index + 1].DisplayName + "»…";
+                        history.Add(next);
+                        progress?.SetConnectionStatus(history);
+                        progress?.Report(next, string.Empty, 0, 0);
                     }
-                    args.CanTrust = false;
-                    return;
                 }
-
-                args.CanTrust = string.Equals(pinnedFingerprint, actual, StringComparison.Ordinal);
-            };
-
-            try
-            {
-                await client.ConnectAsync(cancellationToken).ConfigureAwait(false);
-                cancellationToken.ThrowIfCancellationRequested();
-                string remotePath = NormalizeRemotePath(destination.SftpRemotePath ?? string.Empty);
-                if (remotePath == ".")
-                {
-                    remotePath = client.WorkingDirectory;
-                }
-                if (!client.Exists(remotePath) || !client.GetAttributes(remotePath).IsDirectory)
-                {
-                    throw new DirectoryNotFoundException("Удалённая папка не найдена на " + endpoint.Host + ": " + remotePath);
-                }
-                client.ListDirectory(remotePath).Take(1).ToList();
-                cancellationToken.ThrowIfCancellationRequested();
-                return client;
             }
-            catch
-            {
-                client.Dispose();
-                throw;
-            }
+
+            string allFailures = failures.Count == 0 ? "Нет доступных адресов." : string.Join("\n", failures);
+            throw new IOException("Не удалось подключиться ни к одному SFTP-адресу:\n" + allFailures);
         }
 
-        private static void DisposeWhenComplete(Task<SftpClient> task)
+        private static SftpConnectedEndpoint ConnectCandidate(
+            Destination destination,
+            SftpEndpointProfile profile,
+            Func<SftpEndpoint, string, bool> trustUnknownHost,
+            CancellationToken cancellationToken,
+            bool validateDirectory)
         {
-            task.ContinueWith(t =>
+            SftpEndpoint endpoint = profile.Endpoint;
+            for (int keyAttempt = 0; keyAttempt < 2; keyAttempt++)
             {
-                if (t.Status == TaskStatus.RanToCompletion)
+                cancellationToken.ThrowIfCancellationRequested();
+                string? pinnedFingerprint = NormalizeFingerprint(endpoint.HostKeyFingerprint);
+                string? unknownFingerprint = null;
+                var client = new SftpClient(endpoint.Host.Trim(), endpoint.Port, profile.Username, profile.Password)
                 {
-                    t.Result.Dispose();
-                }
-                else if (t.IsFaulted)
+                    OperationTimeout = TimeSpan.FromSeconds(60),
+                    KeepAliveInterval = TimeSpan.FromSeconds(15)
+                };
+                client.ConnectionInfo.Timeout = TimeSpan.FromSeconds(30);
+                client.HostKeyReceived += (sender, args) =>
                 {
-                    var ignored = t.Exception;
+                    string actual = NormalizeFingerprint(args.FingerPrintSHA256) ?? string.Empty;
+                    if (string.IsNullOrEmpty(pinnedFingerprint))
+                    {
+                        unknownFingerprint = actual;
+                        args.CanTrust = false;
+                        return;
+                    }
+                    args.CanTrust = string.Equals(pinnedFingerprint, actual, StringComparison.Ordinal);
+                };
+
+                try
+                {
+                    client.ConnectAsync(cancellationToken).GetAwaiter().GetResult();
+                    cancellationToken.ThrowIfCancellationRequested();
+                    string remotePath = NormalizeRemotePath(profile.RemotePath);
+                    if (remotePath == ".") remotePath = client.WorkingDirectory;
+                    if (validateDirectory)
+                    {
+                        if (!client.Exists(remotePath) || !client.GetAttributes(remotePath).IsDirectory)
+                            throw new DirectoryNotFoundException("Удалённая папка не найдена: " + remotePath);
+                        client.ListDirectory(remotePath).Take(1).ToList();
+                    }
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return new SftpConnectedEndpoint(client, remotePath, endpoint);
                 }
-            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                catch (Exception) when (!string.IsNullOrWhiteSpace(unknownFingerprint) && string.IsNullOrEmpty(pinnedFingerprint))
+                {
+                    client.Dispose();
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!trustUnknownHost(endpoint, unknownFingerprint!))
+                        throw new IOException("SSH-ключ не подтверждён пользователем.");
+                    SaveFingerprint(destination, endpoint, unknownFingerprint!);
+                    if (keyAttempt == 1) throw new IOException("Не удалось установить доверенное SSH-соединение.");
+                }
+                catch
+                {
+                    client.Dispose();
+                    throw;
+                }
+            }
+            throw new IOException("Не удалось подключиться к SFTP-серверу.");
         }
 
         private static List<SftpEndpoint> GetEndpoints(Destination destination)
@@ -611,6 +594,15 @@ namespace FolderTools.App
                 }
             }
             return endpoints;
+        }
+
+        private static List<SftpEndpointProfile> BuildDefaultProfiles(Destination destination, string username, string password)
+        {
+            return GetEndpoints(destination).Select(endpoint => new SftpEndpointProfile(
+                endpoint,
+                string.IsNullOrWhiteSpace(endpoint.Username) ? username : endpoint.Username!,
+                password,
+                string.IsNullOrWhiteSpace(endpoint.RemotePath) ? destination.SftpRemotePath ?? string.Empty : endpoint.RemotePath!)).ToList();
         }
 
         private static void SaveFingerprint(Destination destination, SftpEndpoint endpoint, string fingerprint)
@@ -929,6 +921,7 @@ namespace FolderTools.App
             private long _currentFileLength;
             private int _completedItems;
             private string _currentFile = string.Empty;
+            private string _connectionStatus = string.Empty;
 
             public ProgressTracker(Action<SftpTransferProgress>? report, long totalBytes, int totalItems)
             {
@@ -938,6 +931,11 @@ namespace FolderTools.App
             }
 
             public long BytesTransferred => _bytesTransferred;
+
+            public void SetConnectionStatus(IEnumerable<string> lines)
+            {
+                _connectionStatus = string.Join(Environment.NewLine, lines ?? Enumerable.Empty<string>());
+            }
 
             public void BeginFile(string file, long length)
             {
@@ -994,6 +992,7 @@ namespace FolderTools.App
                     _report(new SftpTransferProgress
                     {
                         Status = status,
+                        ConnectionStatus = _connectionStatus,
                         CurrentFile = file,
                         FileBytesTransferred = fileBytes,
                         FileBytesTotal = fileTotal,
@@ -1041,12 +1040,14 @@ namespace FolderTools.App
     {
         private readonly SftpClient _client;
 
-        internal SftpDirectoryBrowserSession(SftpClient client)
+        internal SftpDirectoryBrowserSession(SftpClient client, string? baseRemotePath = null)
         {
             _client = client ?? throw new ArgumentNullException(nameof(client));
+            BaseRemotePath = string.IsNullOrWhiteSpace(baseRemotePath) ? client.WorkingDirectory : baseRemotePath!;
         }
 
         public string HomeDirectory => _client.WorkingDirectory;
+        public string BaseRemotePath { get; }
 
         public IReadOnlyList<SftpRemoteDirectory> ListDirectories(string path)
         {

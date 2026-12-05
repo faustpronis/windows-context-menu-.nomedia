@@ -44,7 +44,7 @@ namespace FolderTools.App
             Font = new Font("Segoe UI", 9F);
             BuildLayout();
             RefreshBookmarks();
-            _path.Text = string.IsNullOrWhiteSpace(initialPath) ? SelectedPath : initialPath;
+            _path.Text = string.IsNullOrWhiteSpace(initialPath) ? _session.BaseRemotePath : initialPath;
             SyncBitsFromMode();
             LoadPath(_path.Text);
         }
@@ -166,7 +166,9 @@ namespace FolderTools.App
                 SftpParentMetadata metadata = _session.GetDirectoryMetadata(path);
                 _knownUids.Add(metadata.UserId); _knownGids.Add(metadata.GroupId);
                 RefreshOwnerChoices();
-                SelectedPath = path; _path.Text = path; _permissions.Text = metadata.Summary; UpdateButtons();
+                SelectedPath = path; _path.Text = path;
+                _permissions.Text = entries.Count == 0 ? metadata.Summary + " Папка пуста." : metadata.Summary;
+                UpdateButtons();
             }
             catch (Exception ex) { MessageBox.Show(this, "Не удалось открыть удалённую папку:\n" + ex.Message, "FolderTools", MessageBoxButtons.OK, MessageBoxIcon.Warning); _path.Text = SelectedPath; }
             finally { Cursor = Cursors.Default; }

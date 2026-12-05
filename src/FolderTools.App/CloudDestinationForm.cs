@@ -193,7 +193,7 @@ namespace FolderTools.App
                     _folders.Items.Add(entry);
                 _path.Text = _currentPath;
                 _status.Text = _folders.Items.Count == 0
-                    ? "В этой папке нет элементов."
+                    ? "Папка пуста."
                     : _selectionOnly
                         ? "Дважды щёлкните каталог для перехода; выберите текущий путь кнопкой внизу."
                         : "Дважды щёлкните каталог для перехода; текущую папку можно сохранить как назначение.";

@@ -13,6 +13,7 @@ namespace FolderTools.App
         private readonly CancellationTokenSource _cancellation = new CancellationTokenSource();
         private readonly ProgressBar _progress = new ProgressBar();
         private readonly Label _status = new Label();
+        private readonly TextBox _servers = new TextBox();
         private readonly Label _file = new Label();
         private readonly Label _details = new Label();
         private readonly Button _cancel = new Button();
@@ -32,7 +33,7 @@ namespace FolderTools.App
             MinimizeBox = false;
             MaximizeBox = false;
             ShowInTaskbar = false;
-            ClientSize = new Size(560, 190);
+            ClientSize = new Size(620, 250);
             Font = new Font("Segoe UI", 9F);
 
             var layout = new TableLayoutPanel
@@ -40,9 +41,10 @@ namespace FolderTools.App
                 Dock = DockStyle.Fill,
                 Padding = new Padding(14),
                 ColumnCount = 1,
-                RowCount = 5
+                RowCount = 6
             };
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -52,23 +54,31 @@ namespace FolderTools.App
             _status.Text = "Подготовка передачи…";
             _status.AutoEllipsis = true;
             layout.Controls.Add(_status, 0, 0);
+            _servers.Dock = DockStyle.Fill;
+            _servers.Multiline = true;
+            _servers.ReadOnly = true;
+            _servers.ScrollBars = ScrollBars.Vertical;
+            _servers.BorderStyle = BorderStyle.None;
+            _servers.BackColor = SystemColors.Control;
+            _servers.ForeColor = Color.FromArgb(70, 70, 70);
+            layout.Controls.Add(_servers, 0, 1);
             _file.Dock = DockStyle.Fill;
             _file.AutoEllipsis = true;
-            layout.Controls.Add(_file, 0, 1);
+            layout.Controls.Add(_file, 0, 2);
             _progress.Dock = DockStyle.Fill;
             _progress.Minimum = 0;
             _progress.Maximum = 1000;
-            layout.Controls.Add(_progress, 0, 2);
+            layout.Controls.Add(_progress, 0, 3);
             _details.Dock = DockStyle.Fill;
             _details.TextAlign = ContentAlignment.MiddleLeft;
-            layout.Controls.Add(_details, 0, 3);
+            layout.Controls.Add(_details, 0, 4);
             var buttonRow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
             _cancel.Text = "Отмена";
             _cancel.Width = 90;
             _cancel.Height = 28;
             _cancel.Click += (s, e) => RequestCancel();
             buttonRow.Controls.Add(_cancel);
-            layout.Controls.Add(buttonRow, 0, 4);
+            layout.Controls.Add(buttonRow, 0, 5);
             Controls.Add(layout);
 
             FormClosing += (s, e) =>
@@ -148,6 +158,9 @@ namespace FolderTools.App
             }
 
             _status.Text = update.Status;
+            _servers.Text = update.ConnectionStatus;
+            _servers.SelectionStart = _servers.TextLength;
+            _servers.ScrollToCaret();
             _file.Text = string.IsNullOrWhiteSpace(update.CurrentFile)
                 ? string.Empty
                 : "Файл: " + System.IO.Path.GetFileName(update.CurrentFile);

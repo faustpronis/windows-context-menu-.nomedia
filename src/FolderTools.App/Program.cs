@@ -238,7 +238,8 @@ namespace FolderTools.App
             Destination destination,
             FolderToolsSettings settings,
             System.Collections.Generic.IReadOnlyList<string> items,
-            SftpTransferOptions? inlineOptions = null)
+            SftpTransferOptions? inlineOptions = null,
+            bool overrideFallbackPaths = false)
         {
             SftpCredentialLookup credentials;
             try
@@ -260,6 +261,19 @@ namespace FolderTools.App
                 return 5;
             }
 
+            System.Collections.Generic.List<SftpEndpointProfile> endpointProfiles;
+            try
+            {
+                endpointProfiles = SftpCredentialStore.ResolveEndpointProfiles(destination, credentials, settings.MasterPasswordHint, null);
+                if (overrideFallbackPaths)
+                    endpointProfiles = endpointProfiles.Select(p => new SftpEndpointProfile(p.Endpoint, p.Username, p.Password, destination.SftpRemotePath ?? string.Empty)).ToList();
+            }
+            catch (Exception ex)
+            {
+                ShowError("Не удалось разблокировать учётные данные резервного SFTP-сервера:\n" + ex.Message);
+                return 5;
+            }
+
             SftpParentMetadata? parentMetadata = null;
             string? metadataError = null;
             if (inlineOptions == null)
@@ -268,9 +282,10 @@ namespace FolderTools.App
                 {
                     using (SftpDirectoryBrowserSession session = SftpTransferService.OpenDirectoryBrowser(destination,
                         credentials.Username ?? string.Empty, credentials.Password ?? string.Empty,
-                        (endpoint, fingerprint) => ConfirmAndRememberSftpHostKey(endpoint, fingerprint, destination, settings)))
+                        (endpoint, fingerprint) => ConfirmAndRememberSftpHostKey(endpoint, fingerprint, destination, settings),
+                        endpointProfiles))
                     {
-                        parentMetadata = session.GetDirectoryMetadata(destination.SftpRemotePath ?? string.Empty);
+                        parentMetadata = session.GetDirectoryMetadata(session.BaseRemotePath);
                     }
                 }
                 catch (Exception ex) { metadataError = ex.Message; }
@@ -310,7 +325,8 @@ namespace FolderTools.App
                         if (!CloudTransferOptionsForm.TryShow(dialog, target, out SftpConflictPolicy selected)) return null;
                         selectedConflictPolicy = selected;
                         return selected;
-                    }))))
+                    }),
+                    endpointProfiles)))
                 {
                     dialog.ShowDialog();
                 }
@@ -360,6 +376,9 @@ namespace FolderTools.App
                 ShowError("Пароль SFTP недоступен. Откройте настройки FolderTools и разблокируйте подключение.");
                 return 5;
             }
+            System.Collections.Generic.List<SftpEndpointProfile> endpointProfiles;
+            try { endpointProfiles = SftpCredentialStore.ResolveEndpointProfiles(destination, credentials, settings.MasterPasswordHint, null); }
+            catch (Exception ex) { ShowError("Не удалось разблокировать учётные данные резервного SFTP-сервера:\n" + ex.Message); return 5; }
             try
             {
                 Destination connection = destination.Clone();
@@ -367,9 +386,10 @@ namespace FolderTools.App
                 SftpTransferOptions selectedOptions;
                 using (SftpDirectoryBrowserSession session = SftpTransferService.OpenDirectoryBrowser(connection,
                     credentials.Username ?? string.Empty, credentials.Password ?? string.Empty,
-                    (endpoint, fingerprint) => ConfirmAndRememberSftpHostKey(endpoint, fingerprint, connection, settings)))
+                    (endpoint, fingerprint) => ConfirmAndRememberSftpHostKey(endpoint, fingerprint, connection, settings),
+                    endpointProfiles))
                 using (var browser = new SftpRemoteFolderBrowserForm(session,
-                    destination.SftpStartPath ?? destination.SftpRemotePath ?? string.Empty, destination.SftpBookmarks))
+                    string.IsNullOrWhiteSpace(destination.SftpStartPath) ? session.BaseRemotePath : destination.SftpStartPath!, destination.SftpBookmarks))
                 {
                     if (browser.ShowDialog() != DialogResult.OK) return 0;
                     selectedRemotePath = browser.SelectedPath;
@@ -381,7 +401,7 @@ namespace FolderTools.App
                 }
                 Destination transferDestination = destination.Clone();
                 transferDestination.SftpRemotePath = selectedRemotePath;
-                return RunSftpTransfer(action, transferDestination, settings, command.Items, selectedOptions);
+                return RunSftpTransfer(action, transferDestination, settings, command.Items, selectedOptions, overrideFallbackPaths: true);
             }
             catch (Exception ex) { ShowError("Не удалось открыть удалённый файловый менеджер:\n" + ex.Message); return 4; }
         }
