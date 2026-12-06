@@ -35,6 +35,7 @@ namespace FolderTools.Core
     {
         public const string MenuKey = "FolderTools";
         public const string ClassesRoot = @"Software\Classes";
+        public const string DirectoryVerbStore = "FolderTools.DirectoryTools";
 
         /// <summary>Shared verb store referenced by the <c>ExtendedSubCommandsKey</c> value.</summary>
         public const string VerbStore = "FolderTools.Menu";
@@ -70,9 +71,14 @@ namespace FolderTools.Core
                 string parent = ClassesRoot + "\\" + target + @"\shell\" + MenuKey;
                 entries.Add(new RegistryEntry(parent, "MUIVerb", "FolderTools"));
                 entries.Add(new RegistryEntry(parent, "Icon", "\"" + exePath + "\",0"));
-                entries.Add(new RegistryEntry(parent, "ExtendedSubCommandsKey", VerbStore));
+                string store = target == @"Directory" ? DirectoryVerbStore : VerbStore;
+                entries.Add(new RegistryEntry(parent, "ExtendedSubCommandsKey", store));
 
                 AddVerbs(entries, parent + @"\ExtendedSubCommandsKey\Shell", exePath);
+                if (target == @"Directory")
+                {
+                    AddVerbs(entries, ClassesRoot + "\\" + DirectoryVerbStore + @"\shell", exePath);
+                }
             }
 
             AddVerbs(entries, ClassesRoot + "\\" + VerbStore + @"\shell", exePath);

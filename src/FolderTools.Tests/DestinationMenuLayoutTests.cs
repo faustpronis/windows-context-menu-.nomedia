@@ -83,8 +83,25 @@ namespace FolderTools.Tests
 
             Assert.Contains(entries, e => e.KeyPath == @"Software\Classes\Directory\shell\FolderTools\ExtendedSubCommandsKey\Shell\03copyto");
             Assert.Contains(entries, e => e.KeyPath == @"Software\Classes\Directory\shell\FolderTools\ExtendedSubCommandsKey\Shell\04moveto");
+            Assert.Contains(entries, e => e.KeyPath == @"Software\Classes\FolderTools.DirectoryTools\shell\03copyto" && e.Name == "MUIVerb" && e.Value == "Копировать в");
+            Assert.Contains(entries, e => e.KeyPath == @"Software\Classes\FolderTools.DirectoryTools\shell\04moveto" && e.Name == "MUIVerb" && e.Value == "Переместить в");
             Assert.DoesNotContain(entries, e => e.KeyPath == @"Software\Classes\Directory\shell\01copyto");
             Assert.DoesNotContain(entries, e => e.KeyPath == @"Software\Classes\Directory\shell\02moveto");
+        }
+
+        [Fact]
+        public void Build_FolderRootStoreContainsRemoteFolderPicker()
+        {
+            var destination = new Destination("remote", "Remote", string.Empty, new[] { ExtensionPattern.FolderToken })
+            {
+                Type = DestinationType.Sftp,
+                SftpHost = "example.invalid",
+                SftpRemotePath = "/target"
+            };
+
+            var entries = DestinationMenuLayout.Build(Exe, SettingsWith(destination));
+
+            Assert.Contains(entries, e => e.KeyPath == @"Software\Classes\FolderTools.DirectoryTools\shell\05selectfolder" && e.Name == "MUIVerb");
         }
 
         [Theory]

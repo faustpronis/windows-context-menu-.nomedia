@@ -19,7 +19,9 @@ namespace FolderTools.Tests
 
             Assert.Contains(entries, e => e.KeyPath == parent && e.Name == "MUIVerb" && e.Value == "FolderTools");
             Assert.Contains(entries, e => e.KeyPath == parent && e.Name == "Icon" && e.Value.Contains("FolderTools.exe"));
-            Assert.Contains(entries, e => e.KeyPath == parent && e.Name == "ExtendedSubCommandsKey" && e.Value == MenuLayout.VerbStore);
+            string expectedStore = parent == @"Software\Classes\Directory\shell\FolderTools"
+                ? MenuLayout.DirectoryVerbStore : MenuLayout.VerbStore;
+            Assert.Contains(entries, e => e.KeyPath == parent && e.Name == "ExtendedSubCommandsKey" && e.Value == expectedStore);
         }
 
         [Theory]
@@ -48,6 +50,17 @@ namespace FolderTools.Tests
         }
 
         [Fact]
+        public void Build_PopulatesFolderRootVerbStoreWithBuiltInActions()
+        {
+            var entries = MenuLayout.Build(Exe);
+            string verbs = MenuLayout.ClassesRoot + "\\" + MenuLayout.DirectoryVerbStore + @"\shell";
+
+            Assert.Contains(entries, e => e.KeyPath == verbs + @"\01nomedia\command");
+            Assert.Contains(entries, e => e.KeyPath == verbs + @"\02deskedit\command");
+            Assert.Contains(entries, e => e.KeyPath == verbs + @"\90settings\command");
+        }
+
+        [Fact]
         public void Build_CommandsQuoteExeAndPassFolderViaPercentV()
         {
             var entries = MenuLayout.Build(Exe);
@@ -60,11 +73,11 @@ namespace FolderTools.Tests
             var folderCommands = commands.Where(c => !c.EndsWith(" settings")).ToList();
 
             // Three verbs (nomedia, deskedit, settings), once per target and once in
-            // the shared store.
-            Assert.Equal(12, commands.Count);
+            // the shared store and once more for the folder-specific root store.
+            Assert.Equal(15, commands.Count);
             Assert.All(commands, c => Assert.StartsWith("\"" + Exe + "\"", c));
             Assert.All(folderCommands, c => Assert.EndsWith("\"%V\"", c));
-            Assert.Equal(4, commands.Count - folderCommands.Count);
+            Assert.Equal(5, commands.Count - folderCommands.Count);
             Assert.Contains(commands, c => c.Contains(" nomedia "));
             Assert.Contains(commands, c => c.Contains(" deskedit "));
         }

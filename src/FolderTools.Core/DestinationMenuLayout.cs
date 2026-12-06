@@ -106,6 +106,13 @@ namespace FolderTools.Core
                     allowCategories: true,
                     baseDirectory);
 
+                if (!isFiles)
+                {
+                    AddSubmenu(entries, MenuLayout.ClassesRoot + "\\" + MenuLayout.DirectoryVerbStore + @"\shell\03copyto",
+                        "Копировать в", StoreFor(target, TransferAction.Copy), applicable, TransferAction.Copy,
+                        exePath, target, settings, true, baseDirectory);
+                }
+
                 if (isFiles)
                 {
                     AddSubmenu(entries, MenuLayout.ClassesRoot + @"\FolderTools.FileTools\shell\01copyto", "Копировать в", "FolderTools.FileTools.Copy", applicable, TransferAction.Copy, exePath, target, settings, true, baseDirectory);
@@ -124,6 +131,13 @@ namespace FolderTools.Core
                     allowCategories: true,
                     baseDirectory);
 
+                if (!isFiles)
+                {
+                    AddSubmenu(entries, MenuLayout.ClassesRoot + "\\" + MenuLayout.DirectoryVerbStore + @"\shell\04moveto",
+                        "Переместить в", StoreFor(target, TransferAction.Move), applicable, TransferAction.Move,
+                        exePath, target, settings, true, baseDirectory);
+                }
+
                 if (isFiles)
                 {
                     AddSubmenu(entries, MenuLayout.ClassesRoot + @"\FolderTools.FileTools\shell\02moveto", "Переместить в", "FolderTools.FileTools.Move", applicable, TransferAction.Move, exePath, target, settings, true, baseDirectory);
@@ -137,6 +151,12 @@ namespace FolderTools.Core
                     string selectRoot = root + @"\ExtendedSubCommandsKey\Shell\05selectfolder";
                     string store = isFiles ? "FolderTools.SelectFolder.Files" : "FolderTools.SelectFolder.Folders";
                     AddSelectFolderSubmenu(entries, selectRoot, store, remoteDestinations, exePath, target, baseDirectory);
+                    if (!isFiles)
+                    {
+                        AddSelectFolderSubmenu(entries,
+                            MenuLayout.ClassesRoot + "\\" + MenuLayout.DirectoryVerbStore + @"\shell\05selectfolder",
+                            store, remoteDestinations, exePath, target, baseDirectory);
+                    }
                     if (isFiles)
                     {
                         AddSelectFolderSubmenu(entries, MenuLayout.ClassesRoot + @"\FolderTools.FileTools\shell\03selectfolder", store, remoteDestinations, exePath, target, baseDirectory);

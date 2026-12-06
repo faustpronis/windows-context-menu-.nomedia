@@ -164,11 +164,16 @@ namespace FolderTools.App
                     string folderActions = shell + "\\" + DestinationMenuLayout.FileRoot + @"\ExtendedSubCommandsKey\Shell";
                     Registry.CurrentUser.DeleteSubKeyTree(folderActions + @"\03copyto", false);
                     Registry.CurrentUser.DeleteSubKeyTree(folderActions + @"\04moveto", false);
+                    Registry.CurrentUser.DeleteSubKeyTree(folderActions + @"\05selectfolder", false);
                 }
             }
 
             ClearLegacyStandaloneRoots();
             ClearStores();
+            foreach (RegistryEntry entry in MenuLayout.Build(exe))
+            {
+                Write(entry);
+            }
             foreach (RegistryEntry entry in DestinationMenuLayout.Build(
                 exe,
                 LoadSettings(),

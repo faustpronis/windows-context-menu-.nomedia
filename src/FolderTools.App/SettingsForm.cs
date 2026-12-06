@@ -302,6 +302,19 @@ namespace FolderTools.App
             _hint.ForeColor = Color.FromArgb(80, 80, 80);
             details.Controls.Add(_hint, 1, 6);
 
+            var folderPatternLink = new LinkLabel
+            {
+                Text = "Добавить шаблон для папок: [папка]",
+                AutoSize = true,
+                Anchor = AnchorStyles.Left
+            };
+            folderPatternLink.LinkClicked += (s, e) =>
+            {
+                _patternInput.Text = ExtensionPattern.FolderToken;
+                AddPattern();
+            };
+            details.Controls.Add(folderPatternLink, 1, 7);
+
             split.Panel2.Controls.Add(details);
             page.Controls.Add(split);
             return page;
