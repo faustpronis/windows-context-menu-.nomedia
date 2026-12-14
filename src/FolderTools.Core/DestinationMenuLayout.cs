@@ -77,7 +77,10 @@ namespace FolderTools.Core
                     entries.Add(new RegistryEntry(root, "MUIVerb", "FolderTools"));
                     entries.Add(new RegistryEntry(root, "Icon", "\"" + exePath + "\",0"));
                     entries.Add(new RegistryEntry(root, "ExtendedSubCommandsKey", "FolderTools.FileTools"));
-                    AddCopyPathsVerb(entries, MenuLayout.ClassesRoot + @"\FolderTools.FileTools\shell\04copypaths", exePath);
+                    AddCopyPathsVerb(entries,
+                        root + @"\ExtendedSubCommandsKey\Shell\04copypaths",
+                        MenuLayout.ClassesRoot + @"\FolderTools.FileTools\shell\04copypaths",
+                        exePath);
                     entries.Add(new RegistryEntry(root + @"\ExtendedSubCommandsKey\Shell\90settings", "MUIVerb", "Настройки…"));
                     entries.Add(new RegistryEntry(root + @"\ExtendedSubCommandsKey\Shell\90settings\command", null, "\"" + exePath + "\" settings"));
                     entries.Add(new RegistryEntry(MenuLayout.ClassesRoot + @"\FolderTools.FileTools\shell\90settings", "MUIVerb", "Настройки…"));
@@ -86,6 +89,7 @@ namespace FolderTools.Core
                 else
                 {
                     AddCopyPathsVerb(entries,
+                        root + @"\ExtendedSubCommandsKey\Shell\06copypaths",
                         MenuLayout.ClassesRoot + "\\" + MenuLayout.DirectoryVerbStore + @"\shell\06copypaths",
                         exePath);
                 }
@@ -167,6 +171,12 @@ namespace FolderTools.Core
             }
 
             return entries;
+        }
+
+        private static void AddCopyPathsVerb(List<RegistryEntry> entries, string inlineVerb, string storeVerb, string exePath)
+        {
+            AddCopyPathsVerb(entries, inlineVerb, exePath);
+            AddCopyPathsVerb(entries, storeVerb, exePath);
         }
 
         private static void AddCopyPathsVerb(List<RegistryEntry> entries, string verb, string exePath)
