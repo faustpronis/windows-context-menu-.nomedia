@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using FolderTools.Core;
 using Microsoft.Win32;
 
@@ -14,6 +15,8 @@ namespace FolderTools.App
     /// </summary>
     internal static class ContextMenuInstaller
     {
+        private const int ShcneAssocChanged = 0x08000000;
+        private const int ShcnfIdList = 0x0000;
         private const string ConfigKey = @"Software\FolderTools";
         private const string InstalledExeValue = "InstalledExe";
         private const string InstalledVersionValue = "InstalledVersion";
@@ -181,6 +184,8 @@ namespace FolderTools.App
             {
                 Write(entry);
             }
+
+            NotifyShellAssociationsChanged();
         }
 
         public static void Uninstall()
@@ -215,7 +220,17 @@ namespace FolderTools.App
             {
                 config.SetValue(MenuEnabledValue, 0, RegistryValueKind.DWord);
             }
+
+            NotifyShellAssociationsChanged();
         }
+
+        private static void NotifyShellAssociationsChanged()
+        {
+            SHChangeNotify(ShcneAssocChanged, ShcnfIdList, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        [DllImport("shell32.dll", ExactSpelling = true)]
+        private static extern void SHChangeNotify(int eventId, int flags, IntPtr item1, IntPtr item2);
 
         /// <summary>
         /// Drops every shared verb store this tool owns. They live outside the per-target
