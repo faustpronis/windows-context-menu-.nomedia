@@ -152,6 +152,7 @@ namespace FolderTools.Core
             entries.Add(new RegistryEntry(shellPath + @"\02deskedit", "MUIVerb", "desktop.ini (DeskEdit)"));
             entries.Add(new RegistryEntry(shellPath + @"\02deskedit\command", null, BuildCommand(exePath, "deskedit")));
             entries.Add(new RegistryEntry(shellPath + @"\90settings", "MUIVerb", "Настройки…"));
+            entries.Add(new RegistryEntry(shellPath + @"\90settings", "Icon", "\"" + exePath + "\",0"));
             entries.Add(new RegistryEntry(shellPath + @"\90settings\command", null, "\"" + exePath + "\" settings"));
         }
     }

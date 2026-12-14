@@ -61,6 +61,24 @@ namespace FolderTools.Tests
         }
 
         [Fact]
+        public void Build_SettingsVerbHasApplicationIconInEveryRegistration()
+        {
+            var entries = MenuLayout.Build(Exe);
+            var settingsVerbs = entries
+                .Where(e => e.KeyPath.EndsWith(@"\90settings", System.StringComparison.Ordinal)
+                            && e.Name == "MUIVerb")
+                .ToList();
+
+            Assert.NotEmpty(settingsVerbs);
+            foreach (RegistryEntry verb in settingsVerbs)
+            {
+                Assert.Contains(entries, e => e.KeyPath == verb.KeyPath
+                                              && e.Name == "Icon"
+                                              && e.Value == "\"" + Exe + "\",0");
+            }
+        }
+
+        [Fact]
         public void Build_CommandsQuoteExeAndPassFolderViaPercentV()
         {
             var entries = MenuLayout.Build(Exe);

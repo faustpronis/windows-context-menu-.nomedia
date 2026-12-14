@@ -182,6 +182,9 @@ namespace FolderTools.Core
         private static void AddCopyPathsVerb(List<RegistryEntry> entries, string verb, string exePath)
         {
             entries.Add(new RegistryEntry(verb, "MUIVerb", "Копировать путь"));
+            // Explorer's displayed cascade on affected systems omitted command-only
+            // verbs without Icon, while sibling submenu entries with Icon were shown.
+            entries.Add(new RegistryEntry(verb, "Icon", "\"" + exePath + "\",0"));
             entries.Add(new RegistryEntry(verb, "MultiSelectModel", "Player"));
             entries.Add(new RegistryEntry(verb + @"\command", null, "\"" + exePath + "\" copy-paths \"%1\""));
         }
