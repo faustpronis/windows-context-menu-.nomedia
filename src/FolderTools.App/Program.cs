@@ -78,6 +78,8 @@ namespace FolderTools.App
                 case CommandKind.SelectFolderCopy:
                 case CommandKind.SelectFolderMove:
                     return RunSelectFolder(command);
+                case CommandKind.CopyPaths:
+                    return RunCopyPaths(command);
                 case CommandKind.SetDeskEdit:
                     ContextMenuInstaller.SetDeskEditPath(command.Value);
                     Report("Путь к DeskEdit сохранён.", command.Value);
@@ -121,6 +123,26 @@ namespace FolderTools.App
 
                 return 0;
             });
+        }
+
+        private static int RunCopyPaths(ParsedCommand command)
+        {
+            if (command.Items.Count == 0)
+            {
+                ShowError("Не выбраны файлы или папки для копирования пути.");
+                return 2;
+            }
+
+            try
+            {
+                CopyPathsService.EnqueueAndCopy(command.Items);
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                ShowError("Не удалось скопировать пути в буфер обмена:\n" + ex.Message);
+                return 3;
+            }
         }
 
         /// <summary>

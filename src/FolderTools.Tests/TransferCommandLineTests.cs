@@ -60,6 +60,15 @@ namespace FolderTools.Tests
             Assert.Empty(command.Items);
         }
 
+        [Fact]
+        public void CopyPaths_PreservesEverySelectedPath()
+        {
+            ParsedCommand command = CommandLine.Parse(new[] { "copy-paths", @"C:\a file.txt", @"D:\folder" });
+
+            Assert.Equal(CommandKind.CopyPaths, command.Kind);
+            Assert.Equal(new[] { @"C:\a file.txt", @"D:\folder" }, command.Items);
+        }
+
         [Theory]
         [InlineData("COPYTO")]
         [InlineData("CopyTo")]

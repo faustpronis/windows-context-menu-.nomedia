@@ -17,6 +17,7 @@ namespace FolderTools.Core
         MoveTo,
         SelectFolderCopy,
         SelectFolderMove,
+        CopyPaths,
         Version,
         Help,
         Unknown
@@ -94,6 +95,9 @@ namespace FolderTools.Core
                         : CommandKind.SelectFolderCopy;
                     return new ParsedCommand(selectKind, first, null,
                         args.Count > 2 ? args.Skip(2).ToList() : Array.Empty<string>());
+                case "copy-paths":
+                    return new ParsedCommand(CommandKind.CopyPaths, null, null,
+                        args.Count > 1 ? args.Skip(1).ToList() : Array.Empty<string>());
                 case "settings":
                 case "config":
                     return new ParsedCommand(CommandKind.Settings, null, null);
@@ -148,8 +152,9 @@ namespace FolderTools.Core
             "  FolderTools.exe -r, -remove, --uninstall Удалить пункт из контекстного меню\n" +
             "  FolderTools.exe nomedia \"<папка>\"        Создать или обновить .nomedia\n" +
             "  FolderTools.exe shellnew \"<файл>\"         Обработать файл из меню «Создать»\n" +
-                "  FolderTools.exe deskedit \"<папка>\"        Открыть desktop.ini в DeskEdit\n" +
+            "  FolderTools.exe deskedit \"<папка>\"        Открыть desktop.ini в DeskEdit\n" +
                 "  FolderTools.exe selectfoldercopy|selectfoldermove <id> \"<путь>\" Выбрать папку и передать объект\n" +
+            "  FolderTools.exe copy-paths \"<путь>\"... Копировать выбранные пути в буфер обмена\n" +
             "  FolderTools.exe set-deskedit \"<путь>\"     Запомнить путь к DeskEdit.exe\n" +
             "  FolderTools.exe -v, --version            Показать версию\n";
     }

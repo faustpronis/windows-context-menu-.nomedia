@@ -69,11 +69,6 @@ namespace FolderTools.Core
                     .Where(d => AppliesToTarget(d, target))
                     .ToList();
 
-                if (applicable.Count == 0 && !isFiles)
-                {
-                    continue;
-                }
-
                 string shell = MenuLayout.ClassesRoot + "\\" + target + @"\shell";
                 string root = shell + "\\" + FileRoot;
 
@@ -82,10 +77,17 @@ namespace FolderTools.Core
                     entries.Add(new RegistryEntry(root, "MUIVerb", "FolderTools"));
                     entries.Add(new RegistryEntry(root, "Icon", "\"" + exePath + "\",0"));
                     entries.Add(new RegistryEntry(root, "ExtendedSubCommandsKey", "FolderTools.FileTools"));
+                    AddCopyPathsVerb(entries, MenuLayout.ClassesRoot + @"\FolderTools.FileTools\shell\04copypaths", exePath);
                     entries.Add(new RegistryEntry(root + @"\ExtendedSubCommandsKey\Shell\90settings", "MUIVerb", "Настройки…"));
                     entries.Add(new RegistryEntry(root + @"\ExtendedSubCommandsKey\Shell\90settings\command", null, "\"" + exePath + "\" settings"));
                     entries.Add(new RegistryEntry(MenuLayout.ClassesRoot + @"\FolderTools.FileTools\shell\90settings", "MUIVerb", "Настройки…"));
                     entries.Add(new RegistryEntry(MenuLayout.ClassesRoot + @"\FolderTools.FileTools\shell\90settings\command", null, "\"" + exePath + "\" settings"));
+                }
+                else
+                {
+                    AddCopyPathsVerb(entries,
+                        MenuLayout.ClassesRoot + "\\" + MenuLayout.DirectoryVerbStore + @"\shell\06copypaths",
+                        exePath);
                 }
 
                 if (applicable.Count == 0)
@@ -165,6 +167,13 @@ namespace FolderTools.Core
             }
 
             return entries;
+        }
+
+        private static void AddCopyPathsVerb(List<RegistryEntry> entries, string verb, string exePath)
+        {
+            entries.Add(new RegistryEntry(verb, "MUIVerb", "Копировать путь"));
+            entries.Add(new RegistryEntry(verb, "MultiSelectModel", "Player"));
+            entries.Add(new RegistryEntry(verb + @"\command", null, "\"" + exePath + "\" copy-paths \"%1\""));
         }
 
         /// <summary>

@@ -104,6 +104,17 @@ namespace FolderTools.Tests
             Assert.Contains(entries, e => e.KeyPath == @"Software\Classes\FolderTools.DirectoryTools\shell\05selectfolder" && e.Name == "MUIVerb");
         }
 
+        [Fact]
+        public void Build_CopyPathsVerbIsAvailableForFilesAndFoldersWithoutDestinations()
+        {
+            var entries = DestinationMenuLayout.Build(Exe, new FolderToolsSettings());
+
+            Assert.Contains(entries, e => e.KeyPath == @"Software\Classes\FolderTools.FileTools\shell\04copypaths" && e.Name == "MUIVerb" && e.Value == "Копировать путь");
+            Assert.Contains(entries, e => e.KeyPath == @"Software\Classes\FolderTools.DirectoryTools\shell\06copypaths" && e.Name == "MUIVerb" && e.Value == "Копировать путь");
+            Assert.Contains(entries, e => e.KeyPath == @"Software\Classes\FolderTools.FileTools\shell\04copypaths\command" && e.Value == "\"" + Exe + "\" copy-paths \"%1\"");
+            Assert.Contains(entries, e => e.KeyPath == @"Software\Classes\FolderTools.DirectoryTools\shell\06copypaths" && e.Name == "MultiSelectModel" && e.Value == "Player");
+        }
+
         [Theory]
         [InlineData("FolderTools.CopyTo.Files", true)]
         [InlineData("FolderTools.MoveTo.Folders", true)]
