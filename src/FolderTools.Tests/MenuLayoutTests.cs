@@ -90,12 +90,13 @@ namespace FolderTools.Tests
             // The settings verb opens a window and takes no folder argument.
             var folderCommands = commands.Where(c => !c.EndsWith(" settings")).ToList();
 
-            // Three verbs (nomedia, deskedit, settings), once per target and once in
-            // the shared store and once more for the folder-specific root store.
-            Assert.Equal(15, commands.Count);
+            // nomedia, deskedit and settings on three folder targets plus both folder
+            // stores, settings twice on the files side, and copy-paths inline and in a
+            // store for each of the four shell objects.
+            Assert.Equal(25, commands.Count);
             Assert.All(commands, c => Assert.StartsWith("\"" + Exe + "\"", c));
-            Assert.All(folderCommands, c => Assert.EndsWith("\"%V\"", c));
-            Assert.Equal(5, commands.Count - folderCommands.Count);
+            Assert.All(folderCommands, c => Assert.True(c.EndsWith("\"%V\"") || c.EndsWith("\"%1\""), c));
+            Assert.Equal(7, commands.Count - folderCommands.Count);
             Assert.Contains(commands, c => c.Contains(" nomedia "));
             Assert.Contains(commands, c => c.Contains(" deskedit "));
         }

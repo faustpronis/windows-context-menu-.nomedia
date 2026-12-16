@@ -26,10 +26,13 @@ namespace FolderTools.Core
     /// can be tested without touching the registry.
     ///
     /// The cascading submenu is registered in both forms the shell accepts: an
-    /// <c>ExtendedSubCommandsKey</c> value pointing at a shared verb store (what
-    /// context-menu tooling reads) and an <c>ExtendedSubCommandsKey</c> subkey
-    /// holding the verbs inline (what the Win32 documentation describes). Both
-    /// resolve to the same two commands.
+    /// <c>ExtendedSubCommandsKey</c> value pointing at a shared verb store and an
+    /// <c>ExtendedSubCommandsKey</c> subkey holding the verbs inline. Both resolve to
+    /// the same commands.
+    ///
+    /// "Копировать путь" is owned here rather than by <c>DestinationMenuLayout</c>:
+    /// it is a fixed command (no destination settings involved), and the file/folder
+    /// targets alone left it missing from the folder background and from drive roots.
     /// </summary>
     public static class MenuLayout
     {
@@ -39,6 +42,9 @@ namespace FolderTools.Core
 
         /// <summary>Shared verb store referenced by the <c>ExtendedSubCommandsKey</c> value.</summary>
         public const string VerbStore = "FolderTools.Menu";
+
+        /// <summary>Shared verb store for verbs shown on files.</summary>
+        public const string FileVerbStore = "FolderTools.FileTools";
 
         /// <summary>Shell objects the folder menu is attached to.</summary>
         public static readonly string[] Targets =
@@ -56,6 +62,43 @@ namespace FolderTools.Core
         {
             @"*",
             @"Directory"
+        };
+
+        public const string CopyPathsVerbName = "copy-paths";
+        public const string CopyPathsLabel = "Копировать путь";
+
+        /// <summary>Verb key name per shell object; must match DestinationMenuLayout.</summary>
+        private const string CopyPathsFileVerbKey = "04copypaths";
+        private const string CopyPathsFolderVerbKey = "06copypaths";
+
+        /// <summary>Inline cascade location and shared store for one shell object.</summary>
+        private sealed class CopyPathPlacement
+        {
+            public CopyPathPlacement(string target, string verbKey, string store, string tokens)
+            {
+                Target = target;
+                VerbKey = verbKey;
+                Store = store;
+                Tokens = tokens;
+            }
+
+            public string Target { get; }
+            public string VerbKey { get; }
+            public string Store { get; }
+            public string Tokens { get; }
+        }
+
+        /// <summary>
+        /// Folder-icon and file verbs take %1 (one object per shell invocation, the same
+        /// contract the copy/move verbs already rely on); background and drive verbs take %V,
+        /// because %1 is empty there.
+        /// </summary>
+        private static readonly CopyPathPlacement[] CopyPaths =
+        {
+            new CopyPathPlacement(@"Directory\Background", CopyPathsFolderVerbKey, VerbStore, "\"%V\""),
+            new CopyPathPlacement(@"Drive", CopyPathsFolderVerbKey, VerbStore, "\"%V\""),
+            new CopyPathPlacement(@"Directory", CopyPathsFolderVerbKey, DirectoryVerbStore, "\"%1\""),
+            new CopyPathPlacement(@"*", CopyPathsFileVerbKey, FileVerbStore, "\"%1\"")
         };
 
         public static IReadOnlyList<RegistryEntry> Build(string exePath)
@@ -82,7 +125,60 @@ namespace FolderTools.Core
             }
 
             AddVerbs(entries, ClassesRoot + "\\" + VerbStore + @"\shell", exePath);
+            AddFileRoot(entries, exePath);
+            AddCopyPathVerbs(entries, exePath);
             return entries;
+        }
+
+        /// <summary>
+        /// The files root must exist even when no copy/move destination is configured,
+        /// otherwise "Копировать путь" has nowhere to hang. Values are byte-identical to
+        /// the ones DestinationMenuLayout writes, so registering both is idempotent.
+        /// </summary>
+        private static void AddFileRoot(List<RegistryEntry> entries, string exePath)
+        {
+            string root = ClassesRoot + @"\*\shell\" + MenuKey;
+            entries.Add(new RegistryEntry(root, "MUIVerb", "FolderTools"));
+            entries.Add(new RegistryEntry(root, "Icon", "\"" + exePath + "\",0"));
+            entries.Add(new RegistryEntry(root, "ExtendedSubCommandsKey", FileVerbStore));
+
+            // The files-side "Настройки…" entry had no Icon in 1.32.0 while the folder
+            // side did; Explorer's cascade was the only place the two disagreed.
+            entries.Add(new RegistryEntry(root + @"\ExtendedSubCommandsKey\Shell\90settings", "MUIVerb", "Настройки…"));
+            entries.Add(new RegistryEntry(root + @"\ExtendedSubCommandsKey\Shell\90settings", "Icon", "\"" + exePath + "\",0"));
+            entries.Add(new RegistryEntry(
+                root + @"\ExtendedSubCommandsKey\Shell\90settings\command", null, "\"" + exePath + "\" settings"));
+            entries.Add(new RegistryEntry(ClassesRoot + "\\" + FileVerbStore + @"\shell\90settings", "MUIVerb", "Настройки…"));
+            entries.Add(new RegistryEntry(ClassesRoot + "\\" + FileVerbStore + @"\shell\90settings", "Icon", "\"" + exePath + "\",0"));
+            entries.Add(new RegistryEntry(
+                ClassesRoot + "\\" + FileVerbStore + @"\shell\90settings\command", null, "\"" + exePath + "\" settings"));
+        }
+
+        private static void AddCopyPathVerbs(List<RegistryEntry> entries, string exePath)
+        {
+            foreach (CopyPathPlacement placement in CopyPaths)
+            {
+                string inlineVerb = ClassesRoot + "\\" + placement.Target + @"\shell\" + MenuKey
+                    + @"\ExtendedSubCommandsKey\Shell\" + placement.VerbKey;
+                string storeVerb = ClassesRoot + "\\" + placement.Store + @"\shell\" + placement.VerbKey;
+
+                AddCopyPathVerb(entries, inlineVerb, exePath, placement.Tokens);
+                AddCopyPathVerb(entries, storeVerb, exePath, placement.Tokens);
+            }
+        }
+
+        private static void AddCopyPathVerb(List<RegistryEntry> entries, string verbKey, string exePath, string tokens)
+        {
+            entries.Add(new RegistryEntry(verbKey, "MUIVerb", CopyPathsLabel));
+            entries.Add(new RegistryEntry(verbKey, "Icon", "\"" + exePath + "\",0"));
+            // Player only matters where the shell reruns the verb per selected item;
+            // a %V verb resolves to one folder no matter what is selected.
+            if (tokens.Contains("%1"))
+            {
+                entries.Add(new RegistryEntry(verbKey, "MultiSelectModel", "Player"));
+            }
+            entries.Add(new RegistryEntry(
+                verbKey + @"\command", null, "\"" + exePath + "\" " + CopyPathsVerbName + " " + tokens));
         }
 
         /// <summary>

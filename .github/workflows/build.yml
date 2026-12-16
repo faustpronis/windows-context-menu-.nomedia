@@ -49,6 +49,25 @@ jobs:
       - name: Test
         run: dotnet test src/FolderTools.Tests/FolderTools.Tests.csproj -c Release --no-build --logger "trx;LogFileName=results.trx"
 
+      - name: Summarize test run
+        if: always()
+        shell: pwsh
+        env:
+          BUILD_VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          try {
+            $trx = Get-ChildItem -Recurse -Filter results.trx | Select-Object -First 1
+            if ($trx) {
+              [xml]$x = Get-Content $trx.FullName
+              $c = $x.TestResults.ResultSummary.Counters
+              "| passed | failed | total | version |`n| --- | --- | --- | --- |`n| $($c.passed) | $($c.failed) | $($c.total) | $env:BUILD_VERSION |" >> $env:GITHUB_STEP_SUMMARY
+            } else {
+              "test summary: results.trx not found" >> $env:GITHUB_STEP_SUMMARY
+            }
+          } catch {
+            "test summary unavailable: $($_.Exception.Message)" >> $env:GITHUB_STEP_SUMMARY
+          }
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -117,6 +136,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${{ github.ref_name }}" "$env:ZIP" `
-            --title "FolderTools $env:VERSION" `
-            --generate-notes
+          $tag = "${{ github.ref_name }}"
+          gh release view $tag --json tagName *> $null
+          if ($LASTEXITCODE -eq 0) {
+            # The tag can arrive before a release drafted in the UI; the asset must land either way.
+            gh release edit $tag --title "FolderTools $env:VERSION"
+            gh release upload $tag "$env:ZIP" --clobber
+          } else {
+            gh release create $tag "$env:ZIP" `
+              --title "FolderTools $env:VERSION" `
+              --generate-notes
+          }
