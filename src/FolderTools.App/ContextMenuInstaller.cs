@@ -59,7 +59,13 @@ namespace FolderTools.App
                 Write(entry);
             }
 
+            foreach (RegistryEntry entry in AsUserSettings.Entries(exe))
+            {
+                Write(entry);
+            }
+
             RefreshMenu();
+            AsUserSettings.SaveFingerprint(exe);
             using (RegistryKey config = Registry.CurrentUser.CreateSubKey(ConfigKey))
             {
                 config.SetValue(InstalledExeValue, exe);
@@ -82,7 +88,8 @@ namespace FolderTools.App
                     string? installedVersion = config.GetValue(InstalledVersionValue) as string;
                     if (PathsEqual(installedPath, ExecutablePath)
                         && string.Equals(installedVersion, ProductInfo.Version, StringComparison.OrdinalIgnoreCase)
-                        && IsMenuRegistered())
+                        && IsMenuRegistered()
+                        && AsUserSettings.FingerprintMatches(ExecutablePath))
                         return;
                 }
             }
@@ -112,6 +119,7 @@ namespace FolderTools.App
                 ExecutablePath,
                 LoadSettings(),
                 AppDomain.CurrentDomain.BaseDirectory));
+            expected.AddRange(AsUserSettings.Entries(ExecutablePath));
 
             foreach (RegistryEntry entry in expected)
             {
@@ -173,6 +181,7 @@ namespace FolderTools.App
 
             ClearLegacyStandaloneRoots();
             ClearStores();
+            ClearAsUserTrees();
             foreach (RegistryEntry entry in MenuLayout.Build(exe))
             {
                 Write(entry);
@@ -181,6 +190,11 @@ namespace FolderTools.App
                 exe,
                 LoadSettings(),
                 AppDomain.CurrentDomain.BaseDirectory))
+            {
+                Write(entry);
+            }
+
+            foreach (RegistryEntry entry in AsUserSettings.Entries(exe))
             {
                 Write(entry);
             }
@@ -215,6 +229,7 @@ namespace FolderTools.App
                 MenuLayout.ClassesRoot + "\\" + MenuLayout.VerbStore, false);
 
             ClearStores();
+            ClearAsUserTrees();
 
             using (RegistryKey config = Registry.CurrentUser.CreateSubKey(ConfigKey))
             {
@@ -272,6 +287,44 @@ namespace FolderTools.App
                 foreach (string rootName in oldRootNames)
                 {
                     Registry.CurrentUser.DeleteSubKeyTree(shell + "\\" + rootName, false);
+                }
+            }
+        }
+
+        /// <summary>
+        /// As-user trees live outside the per-target shell keys: the stores, the extension roots
+        /// under SystemFileAssociations and the two inline cascades. All of them are rebuilt from
+        /// the current account list, so a stale account must not linger in the menu.
+        /// </summary>
+        private static void ClearAsUserTrees()
+        {
+            string[] stores =
+            {
+                AsUserMenuLayout.RunAsVerbStore,
+                AsUserMenuLayout.OpenAsVerbStore,
+                AsUserMenuLayout.OpenAsWithVerbStore,
+                AsUserMenuLayout.OpenAsWithAppsStore
+            };
+            foreach (string store in stores)
+            {
+                Registry.CurrentUser.DeleteSubKeyTree(MenuLayout.ClassesRoot + "\\" + store, false);
+            }
+
+            string inlineShell = MenuLayout.ClassesRoot + @"\*\shell\FolderTools\ExtendedSubCommandsKey\Shell";
+            Registry.CurrentUser.DeleteSubKeyTree(inlineShell + "\\" + AsUserMenuLayout.OpenAsVerbKey, false);
+            Registry.CurrentUser.DeleteSubKeyTree(inlineShell + "\\" + AsUserMenuLayout.OpenAsWithVerbKey, false);
+
+            using (RegistryKey? associations = Registry.CurrentUser.OpenSubKey(MenuLayout.ClassesRoot + @"\SystemFileAssociations"))
+            {
+                if (associations == null)
+                {
+                    return;
+                }
+
+                foreach (string extension in associations.GetSubKeyNames())
+                {
+                    Registry.CurrentUser.DeleteSubKeyTree(
+                        MenuLayout.ClassesRoot + @"\SystemFileAssociations\" + extension + @"\shell\" + AsUserMenuLayout.RunAsRootKey, false);
                 }
             }
         }

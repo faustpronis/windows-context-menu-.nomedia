@@ -80,6 +80,12 @@ namespace FolderTools.App
                     return RunSelectFolder(command);
                 case CommandKind.CopyPaths:
                     return RunCopyPaths(command);
+                case CommandKind.AsUser:
+                    return AsUserService.Run(command, true);
+                case CommandKind.AsUserExecute:
+                    return AsUserService.ExecuteRequest(command.Items.Count > 0 ? command.Items[0] : string.Empty);
+                case CommandKind.AsUserApps:
+                    return RunAsUserApps(command);
                 case CommandKind.SetDeskEdit:
                     ContextMenuInstaller.SetDeskEditPath(command.Value);
                     Report("Путь к DeskEdit сохранён.", command.Value);
@@ -123,6 +129,65 @@ namespace FolderTools.App
 
                 return 0;
             });
+        }
+
+        /// <summary>
+        /// Catalog maintenance until the settings window grows a page for it:
+        /// asuser-apps list | add "&lt;путь&gt;" [метка] | remove &lt;id&gt; | extensions [.exe;.bat]
+        /// </summary>
+        private static int RunAsUserApps(ParsedCommand command)
+        {
+            string action = (command.Value ?? "list").Trim().ToLowerInvariant();
+            switch (action)
+            {
+                case "add":
+                    if (command.Items.Count == 0)
+                    {
+                        ShowError("Укажите путь к программе: FolderTools.exe asuser-apps add \"C:\\App\\app.exe\" [метка]");
+                        return 2;
+                    }
+
+                    AsUserSettings.AddApp(command.Items[0], command.Items.Count > 1 ? command.Items[1] : null);
+                    ContextMenuInstaller.RefreshMenu();
+                    Report("Программа добавлена в «Открыть иным пользователем как».", command.Items[0]);
+                    return 0;
+                case "remove":
+                    if (command.Items.Count == 0 || !AsUserSettings.RemoveApp(command.Items[0]))
+                    {
+                        ShowError("Такой программы нет в списке: " + (command.Items.Count > 0 ? command.Items[0] : "(не указано)"));
+                        return 2;
+                    }
+
+                    ContextMenuInstaller.RefreshMenu();
+                    Report("Программа удалена из списка.", command.Items[0]);
+                    return 0;
+                case "extensions":
+                    if (command.Items.Count == 0)
+                    {
+                        Report("Расширения «Запустить как…»:", string.Join(" ", AsUserSettings.Extensions()));
+                        return 0;
+                    }
+
+                    AsUserSettings.SetExtensions(command.Items[0].Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries));
+                    ContextMenuInstaller.RefreshMenu();
+                    Report("Расширения обновлены:", string.Join(" ", AsUserSettings.Extensions()));
+                    return 0;
+                default:
+                    var lines = new System.Text.StringBuilder();
+                    foreach (var app in AsUserSettings.Apps())
+                    {
+                        lines.AppendLine(app.Id + "  " + app.Label + "  " + app.ExecutablePath);
+                    }
+
+                    foreach (var account in UserAccountEnumerator.Collect())
+                    {
+                        lines.AppendLine(account.Sid + "  " + account.DisplayName + "  " + account.Kind
+                            + (account.NeedsCredentialPrompt ? "  пароль" : string.Empty));
+                    }
+
+                    Report("Каталог программ и учётных записей:", lines.ToString().TrimEnd());
+                    return 0;
+            }
         }
 
         private static int RunCopyPaths(ParsedCommand command)
