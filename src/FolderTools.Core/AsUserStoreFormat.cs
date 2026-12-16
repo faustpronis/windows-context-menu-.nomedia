@@ -75,6 +75,13 @@ namespace FolderTools.Core
                 path = path.Substring(separator + 1).Trim();
             }
 
+            // A separator left in the path means the line was not "label|path" at all: '|' cannot
+            // appear in a Windows file name, so such a line is discarded instead of launched.
+            if (path.IndexOf(AppSeparator) >= 0)
+            {
+                path = string.Empty;
+            }
+
             if (label.Length == 0)
             {
                 label = Path.GetFileNameWithoutExtension(path);
