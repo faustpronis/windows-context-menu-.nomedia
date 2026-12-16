@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.DirectoryServices.AccountManagement;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using FolderTools.Core;
@@ -44,7 +45,7 @@ namespace FolderTools.App
                     string qualified = sid.Translate(typeof(NTAccount)).Value;
                     int separator = qualified.LastIndexOf('\\');
                     string name = separator >= 0 ? qualified.Substring(separator + 1) : qualified;
-                    return new UserAccount(name, Environment.UserDisplayName, sid.Value,
+                    return new UserAccount(name, name + " (текущий вход)", sid.Value,
                         UserAccountKind.Current, false);
                 }
             }
@@ -119,7 +120,7 @@ namespace FolderTools.App
                 using (var probe = new UserPrincipal(context))
                 using (var searcher = new PrincipalSearcher(probe))
                 {
-                    foreach (Principal found in searcher.Find())
+                    foreach (Principal found in searcher.FindAll())
                     {
                         var principal = found as UserPrincipal;
                         if (principal == null)
