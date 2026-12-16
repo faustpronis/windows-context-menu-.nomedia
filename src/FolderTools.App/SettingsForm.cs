@@ -29,6 +29,13 @@ namespace FolderTools.App
         private readonly TextBox _name = new TextBox();
         private readonly TextBox _path = new TextBox();
         private readonly TextBox _patternInput = new TextBox();
+        private readonly ListBox _asUserExtensions = new ListBox();
+        private readonly TextBox _asUserExtensionInput = new TextBox();
+        private readonly ListBox _asUserApps = new ListBox();
+        private readonly TextBox _asUserAppLabel = new TextBox();
+        private readonly Label _asUserBrokerStatus = new Label();
+        private readonly List<string> _asUserExtensionList = new List<string>();
+        private readonly List<AssociatedApp> _asUserAppList = new List<AssociatedApp>();
         private readonly TextBox _iconPath = new TextBox();
         private readonly PictureBox _iconPreview = new PictureBox();
         private readonly TextBox _deskEditPath = new TextBox();
@@ -67,6 +74,7 @@ namespace FolderTools.App
             LoadDestinations();
             LoadUnencryptedCloudProfiles();
             LoadMisc();
+            LoadAsUserPage();
             NotifyMissingSftpCredentials();
             FormClosed += (sender, args) =>
             {
@@ -148,6 +156,7 @@ namespace FolderTools.App
             tabs.TabPages.Add(BuildDestinationsPage());
             tabs.TabPages.Add(BuildRemotePage());
             tabs.TabPages.Add(BuildCategoriesPage());
+            tabs.TabPages.Add(BuildAsUserPage());
             tabs.TabPages.Add(BuildMiscPage());
             tabs.TabPages.Add(BuildAboutPage());
 
@@ -588,6 +597,229 @@ namespace FolderTools.App
             page.Controls.Add(buttons);
             page.Controls.Add(note);
             return page;
+        }
+
+        private TabPage BuildAsUserPage()
+        {
+            var page = new TabPage("Меню «как…»") { Padding = new Padding(10) };
+            var note = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 56,
+                Text = "Списки, из которых собираются «Запустить как…», «Открыть иным пользователем» и "
+                     + "«Открыть иным пользователем как…». Применяются после нажатия «Сохранить».\r\n"
+                     + "Всегда доступны также Блокнот, WordPad, Paint, Проводник, cmd и PowerShell."
+            };
+
+            var layout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 2,
+                RowCount = 2,
+                Padding = new Padding(0, 6, 0, 0)
+            };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42f));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58f));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 96f));
+
+            var extGroup = new GroupBox
+            {
+                Text = "Расширения для «Запустить как…»",
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 0, 6, 6)
+            };
+            var extButtons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 34 };
+            extButtons.Controls.Add(MakeButton("Добавить", AddAsUserExtension));
+            extButtons.Controls.Add(MakeButton("Удалить", RemoveAsUserExtension));
+            extButtons.Controls.Add(MakeButton("Сбросить", ResetAsUserExtensions));
+            _asUserExtensionInput.Dock = DockStyle.Bottom;
+            _asUserExtensionInput.Height = 26;
+            _asUserExtensions.Dock = DockStyle.Fill;
+            _asUserExtensions.IntegralHeight = false;
+            extGroup.Controls.Add(_asUserExtensions);
+            extGroup.Controls.Add(_asUserExtensionInput);
+            extGroup.Controls.Add(extButtons);
+            layout.Controls.Add(extGroup, 0, 0);
+
+            var appGroup = new GroupBox
+            {
+                Text = "Свои программы",
+                Dock = DockStyle.Fill,
+                Margin = new Padding(6, 0, 0, 6)
+            };
+            var appButtons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 34 };
+            appButtons.Controls.Add(MakeButton("Добавить…", AddAsUserApp));
+            appButtons.Controls.Add(MakeButton("Удалить", RemoveAsUserApp));
+            _asUserAppLabel.Dock = DockStyle.Bottom;
+            _asUserAppLabel.Height = 26;
+            _asUserApps.Dock = DockStyle.Fill;
+            _asUserApps.IntegralHeight = false;
+            appGroup.Controls.Add(_asUserApps);
+            appGroup.Controls.Add(_asUserAppLabel);
+            appGroup.Controls.Add(appButtons);
+            layout.Controls.Add(appGroup, 1, 0);
+
+            var brokerGroup = new GroupBox
+            {
+                Text = "Запуск от имени SYSTEM и TrustedInstaller",
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0)
+            };
+            layout.SetColumnSpan(brokerGroup, 2);
+            var brokerButtons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 34 };
+            brokerButtons.Controls.Add(MakeButton("Установить брокер", InstallAsUserBroker));
+            brokerButtons.Controls.Add(MakeButton("Удалить брокер", RemoveAsUserBroker));
+            brokerButtons.Controls.Add(MakeButton("Обновить статус", ReloadAsUserLists));
+            _asUserBrokerStatus.Dock = DockStyle.Fill;
+            _asUserBrokerStatus.AutoSize = false;
+            brokerGroup.Controls.Add(_asUserBrokerStatus);
+            brokerGroup.Controls.Add(brokerButtons);
+            layout.Controls.Add(brokerGroup, 0, 1);
+
+            page.Controls.Add(layout);
+            page.Controls.Add(note);
+            return page;
+        }
+
+        private void LoadAsUserPage()
+        {
+            _asUserExtensionList.Clear();
+            _asUserExtensionList.AddRange(AsUserSettings.Extensions());
+            _asUserAppList.Clear();
+            _asUserAppList.AddRange(AsUserSettings.CustomApps());
+            ReloadAsUserLists();
+        }
+
+        private void ReloadAsUserLists()
+        {
+            _asUserExtensions.BeginUpdate();
+            _asUserExtensions.Items.Clear();
+            foreach (string extension in _asUserExtensionList)
+            {
+                _asUserExtensions.Items.Add(extension);
+            }
+            _asUserExtensions.EndUpdate();
+
+            _asUserApps.BeginUpdate();
+            _asUserApps.Items.Clear();
+            foreach (AssociatedApp app in _asUserAppList)
+            {
+                _asUserApps.Items.Add(app.Label + "  -  " + app.ExecutablePath);
+            }
+            _asUserApps.EndUpdate();
+
+            _asUserBrokerStatus.Text = AsUserBroker.DescribeStatus();
+        }
+
+        private void AddAsUserExtension()
+        {
+            string[] pieces = (_asUserExtensionInput.Text ?? string.Empty)
+                .Split(new[] { ';', ',', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (string piece in pieces)
+            {
+                string extension = AsUserStoreFormat.Normalize(piece);
+                if (extension.Length == 0 || _asUserExtensionList.Contains(extension, StringComparer.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                _asUserExtensionList.Add(extension);
+            }
+
+            _asUserExtensionInput.Clear();
+            ReloadAsUserLists();
+        }
+
+        private void RemoveAsUserExtension()
+        {
+            int index = _asUserExtensions.SelectedIndex;
+            if (index < 0 || index >= _asUserExtensionList.Count)
+            {
+                return;
+            }
+
+            _asUserExtensionList.RemoveAt(index);
+            ReloadAsUserLists();
+        }
+
+        private void ResetAsUserExtensions()
+        {
+            _asUserExtensionList.Clear();
+            _asUserExtensionList.AddRange(AsUserMenuLayout.DefaultRunAsExtensions);
+            ReloadAsUserLists();
+        }
+
+        private void AddAsUserApp()
+        {
+            using (var dialog = new OpenFileDialog
+            {
+                Title = "Программа для пункта «Открыть иным пользователем как…»",
+                Filter = "Программы (*.exe)|*.exe|Все файлы (*.*)|*.*",
+                CheckFileExists = true,
+                Multiselect = true
+            })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+
+                string typed = (_asUserAppLabel.Text ?? string.Empty).Trim();
+                foreach (string file in dialog.FileNames)
+                {
+                    if (_asUserAppList.Any(app => app.ExecutablePath.Equals(file, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        continue;
+                    }
+
+                    string label = dialog.FileNames.Length > 1 || typed.Length == 0
+                        ? Path.GetFileNameWithoutExtension(file) : typed;
+                    _asUserAppList.Add(new AssociatedApp(label, file));
+                }
+
+                _asUserAppLabel.Clear();
+                ReloadAsUserLists();
+            }
+        }
+
+        private void RemoveAsUserApp()
+        {
+            int index = _asUserApps.SelectedIndex;
+            if (index < 0 || index >= _asUserAppList.Count)
+            {
+                return;
+            }
+
+            _asUserAppList.RemoveAt(index);
+            ReloadAsUserLists();
+        }
+
+        private void InstallAsUserBroker()
+        {
+            if (AsUserBroker.TryInstall(out string error))
+            {
+                ReloadAsUserLists();
+                return;
+            }
+
+            DialogResult answer = MessageBox.Show(this,
+                "Задача планировщика не зарегистрировалась:\r\n" + error
+                + "\r\n\r\nДля неё нужны права администратора. Повторить через согласование UAC?",
+                "FolderTools", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (answer == DialogResult.Yes && !AsUserBroker.TryLaunchInstallElevated(out string elevatedError))
+            {
+                MessageBox.Show(this, "Не удалось запросить согласование:\r\n" + elevatedError,
+                    "FolderTools", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+
+            ReloadAsUserLists();
+        }
+
+        private void RemoveAsUserBroker()
+        {
+            AsUserBroker.TryRemove(out string _);
+            ReloadAsUserLists();
         }
 
         private TabPage BuildMiscPage()
@@ -1795,6 +2027,21 @@ namespace FolderTools.App
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
                 return;
+            }
+
+            // The as-user lists are registry values rather than settings JSON, so they are written
+            // once the JSON save succeeded, and then re-register the menu items they control.
+            try
+            {
+                AsUserSettings.SetExtensions(_asUserExtensionList);
+                AsUserSettings.SetApps(_asUserAppList);
+                ContextMenuInstaller.EnsureInstalled();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this,
+                    "Настройки сохранены, но пункты меню «как…» не обновились:\r\n" + ex.Message,
+                    "FolderTools", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
 
             string? pendingMasterPassword = _pendingMasterPassword;

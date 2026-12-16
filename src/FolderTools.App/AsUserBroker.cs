@@ -66,7 +66,20 @@ namespace FolderTools.App
             }
         }
 
-        public static int Install()
+                public static int Install()
+        {
+            if (!TryInstall(out string error))
+            {
+                Program.ShowError("Не удалось зарегистрировать задачу брокера: " + error);
+                return 2;
+            }
+
+            Program.Report("Брокер FolderTools зарегистрирован.", "Задача: \\" + TaskName);
+            return 0;
+        }
+
+        /// <summary>Registers the task; reports the scheduler message when the token blocks it.</summary>
+        public static bool TryInstall(out string error)
         {
             try
             {
@@ -74,54 +87,96 @@ namespace FolderTools.App
                 dynamic root = service.GetFolder("\\");
                 root.RegisterTaskDefinition(TaskName, DefinitionXml(Application.ExecutablePath),
                     CreateOrUpdate, "SYSTEM", null, LogonServiceAccount, null);
-                Program.Report("Брокер FolderTools зарегистрирован.",
-                    "Задача: \\" + TaskName + "\nЗапуск: от SYSTEM, только для администраторов.");
-                return 0;
+                error = string.Empty;
+                return true;
             }
             catch (Exception ex)
             {
                 AppLogger.Error("Регистрация брокера", ex);
-                Program.ShowError("Не удалось зарегистрировать задачу брокера: " + ex.Message);
-                return 2;
+                error = ex.Message;
+                return false;
             }
         }
 
-        public static int Remove()
+        /// <summary>Asks Windows for one elevation so the registration can succeed.</summary>
+        public static bool TryLaunchInstallElevated(out string error)
+        {
+            try
+            {
+                var start = new ProcessStartInfo
+                {
+                    FileName = Application.ExecutablePath,
+                    Arguments = "asuser-broker install",
+                    UseShellExecute = true,
+                    Verb = "runas"
+                };
+                Process.Start(start);
+                error = string.Empty;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error("Согласование для брокера", ex);
+                error = ex.Message;
+                return false;
+            }
+        }
+
+                public static int Remove()
+        {
+            if (!TryRemove(out string error))
+            {
+                Program.ShowError("Задача брокера не найдена или не удалена: " + error);
+                return 2;
+            }
+
+            Program.Report("Брокер FolderTools удалён.");
+            return 0;
+        }
+
+        public static bool TryRemove(out string error)
         {
             try
             {
                 dynamic service = NewService();
                 dynamic root = service.GetFolder("\\");
                 root.DeleteTask(TaskName, 0);
-                Program.Report("Брокер FolderTools удалён.");
-                return 0;
+                error = string.Empty;
+                return true;
             }
             catch (Exception ex)
             {
                 AppLogger.Error("Удаление брокера", ex);
-                Program.ShowError("Задача брокера не найдена или не удалена: " + ex.Message);
-                return 2;
+                error = ex.Message;
+                return false;
             }
         }
 
-        public static int Status()
+                public static int Status()
         {
+            Program.Report(DescribeStatus());
+            return 0;
+        }
+
+        /// <summary>Two lines that read the same in the console and on the settings page.</summary>
+        public static string DescribeStatus()
+        {
+            string mode = AsUserNative.UserAccountControlEnabled
+                ? "UAC включён - системные учётные записи запускаются через брокера."
+                : "UAC выключен - токен копируется напрямую, брокер не нужен.";
+
             try
             {
                 dynamic service = NewService();
                 dynamic root = service.GetFolder("\\");
                 dynamic task = root.GetTask(TaskName);
-                Program.Report("Брокер зарегистрирован.",
-                    "Состояние задачи: " + State(task.State) + "\nУчётная запись: "
-                    + task.Definition.Principal.UserId + "\nФайл запроса: " + RequestFile);
-                return 0;
+                return "Задача \\" + TaskName + " зарегистрирована, состояние: " + State((int)task.State)
+                       + ", запуск от " + task.Definition.Principal.UserId + ".\\n" + mode;
             }
             catch (Exception ex)
             {
                 AppLogger.Error("Состояние брокера", ex);
-                Program.Report("Брокер не зарегистрирован.",
-                    "Установить: FolderTools.exe asuser-broker install");
-                return 0;
+                return "Задача \\" + TaskName + " не зарегистрирована.\\n" + mode;
             }
         }
 

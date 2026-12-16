@@ -24,15 +24,10 @@ namespace FolderTools.App
         {
             using (RegistryKey? key = Registry.CurrentUser.OpenSubKey(ConfigKey))
             {
-                string? stored = key?.GetValue(ExtensionsValue) as string;
-                if (!string.IsNullOrWhiteSpace(stored))
+                IReadOnlyList<string> list = AsUserStoreFormat.NormalizeList(key?.GetValue(ExtensionsValue) as string);
+                if (list.Count > 0)
                 {
-                    List<string> list = stored!.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)
-                        .Select(item => item.Trim()).Where(item => item.Length > 0).ToList();
-                    if (list.Count > 0)
-                    {
-                        return list.ToArray();
-                    }
+                    return list.ToArray();
                 }
             }
 
@@ -41,10 +36,7 @@ namespace FolderTools.App
 
         public static void SetExtensions(IEnumerable<string> extensions)
         {
-            string joined = string.Join(";", extensions
-                .Where(item => !string.IsNullOrWhiteSpace(item))
-                .Select(item => item.Trim().TrimStart('.').ToLowerInvariant()));
-            Write(ExtensionsValue, joined);
+            Write(ExtensionsValue, AsUserStoreFormat.Join(extensions));
         }
 
         public static List<AssociatedApp> Apps()
@@ -65,6 +57,53 @@ namespace FolderTools.App
             }
 
             return apps;
+        }
+
+        /// <summary>The programmes the catalogue always offers, whatever the registry holds.</summary>
+        public static IReadOnlyList<AssociatedApp> BuiltInApps()
+        {
+            return BuiltIn().ToList();
+        }
+
+        /// <summary>Only what the user added: this is the part the settings page edits.</summary>
+        public static List<AssociatedApp> CustomApps()
+        {
+            var builtIn = new HashSet<string>(BuiltIn().Select(app => app.Id), StringComparer.OrdinalIgnoreCase);
+            var apps = new List<AssociatedApp>();
+
+            foreach (string line in ReadApps())
+            {
+                AssociatedApp? app = ParseApp(line);
+                if (app == null || builtIn.Contains(app.Id)
+                    || apps.Any(existing => existing.Id.Equals(app.Id, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                apps.Add(app!);
+            }
+
+            return apps;
+        }
+
+        /// <summary>Replaces the user part of the catalogue; built-ins are never stored.</summary>
+        public static void SetApps(IEnumerable<AssociatedApp> apps)
+        {
+            var lines = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (AssociatedApp app in apps)
+            {
+                if (app == null || string.IsNullOrWhiteSpace(app.ExecutablePath) || app.Id.Length == 0
+                    || !seen.Add(app.Id))
+                {
+                    continue;
+                }
+
+                lines.Add(AsUserStoreFormat.FormatApp(app.Label, app.ExecutablePath));
+            }
+
+            Write(AppsValue, lines.ToArray());
         }
 
         public static AssociatedApp? Resolve(string id)
@@ -162,15 +201,12 @@ namespace FolderTools.App
 
         private static AssociatedApp? ParseApp(string line)
         {
-            if (string.IsNullOrWhiteSpace(line))
+            if (!AsUserStoreFormat.TryParseApp(line, out string label, out string path))
             {
                 return null;
             }
 
-            int separator = line.IndexOf('|');
-            string label = separator > 0 ? line.Substring(0, separator) : Path.GetFileNameWithoutExtension(line);
-            string path = separator > 0 ? line.Substring(separator + 1) : line;
-            return string.IsNullOrWhiteSpace(path) ? null : new AssociatedApp(label, path);
+            return new AssociatedApp(label, path);
         }
 
         private static void Write(string name, object value)
