@@ -73,7 +73,7 @@ namespace FolderTools.Tests
             // not advertise a multi-selection model.
             foreach (RegistryEntry entry in CopyPathCommands)
             {
-                string verb = entry.KeyPath.Substring(0, entry.KeyPath.LastIndexOf('\'));
+                string verb = entry.KeyPath.Substring(0, entry.KeyPath.LastIndexOf('\\'));
                 bool perItem = entry.Value.Contains("\"%1\"");
                 bool hasModel = Built.Any(e => e.KeyPath == verb && e.Name == "MultiSelectModel");
                 Assert.Equal(perItem, hasModel);
