@@ -74,7 +74,7 @@ namespace FolderTools.Tests
                             && e.KeyPath.EndsWith(@"\command"))
                 .ToList();
 
-            Assert.Equal(4, verbs.Count);
+            Assert.Equal(5, verbs.Count);
             Assert.All(verbs, e => Assert.StartsWith("\"" + Exe + "\" " + command + " \"S-1-5-", e.Value));
             Assert.All(verbs, e => Assert.EndsWith("\"%1\"", e.Value));
             Assert.Contains(verbs, e => e.Value.Contains(Alice.Sid));
@@ -126,10 +126,10 @@ namespace FolderTools.Tests
                 .Distinct()
                 .ToList();
 
-            Assert.Equal(8, keys.Count);
+            Assert.Equal(10, keys.Count);
             Assert.Contains("01USER_NOTEPAD", keys);
             Assert.Contains("02TRUSTEDINSTALLER_7ZFM", keys);
-            Assert.Equal(8, entries.Count(e => e.Name == null && e.KeyPath.StartsWith(shell, StringComparison.Ordinal)));
+            Assert.Equal(10, entries.Count(e => e.Name == null && e.KeyPath.StartsWith(shell, StringComparison.Ordinal)));
         }
 
         [Fact]
