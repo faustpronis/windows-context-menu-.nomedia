@@ -5,6 +5,7 @@ using System.IO;
 using System.Security.Principal;
 using System.Text;
 using System.Threading;
+using System.Windows.Forms;
 using FolderTools.Core;
 
 namespace FolderTools.App
