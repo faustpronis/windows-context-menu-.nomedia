@@ -20,6 +20,7 @@ namespace FolderTools.Core
         CopyPaths,
         AsUser,
         AsUserExecute,
+        AsUserBroker,
         AsUserApps,
         Version,
         Help,
@@ -107,6 +108,11 @@ namespace FolderTools.Core
                         args.Count > 1 ? args[1] : null,
                         verb,
                         args.Count > 2 ? args.Skip(2).ToList() : Array.Empty<string>());
+                case "asuser-broker":
+                    // The task action itself is "asuser-broker run"; install / remove / status
+                    // come from the console.
+                    return new ParsedCommand(CommandKind.AsUserBroker, null, first,
+                        args.Count > 2 ? args.Skip(2).ToList() : Array.Empty<string>());
                 case "asuser-execute":
                     // Internal: the elevated helper reads a one-shot request file written by
                     // the non-elevated instance, so quoting never crosses a command line.
@@ -177,6 +183,7 @@ namespace FolderTools.Core
             "  FolderTools.exe copy-paths \"<путь>\"... Копировать выбранные пути в буфер обмена\n" +
             "  FolderTools.exe asuser-run|asuser-open \"<SID>\" \"<файл>\"      Запустить или открыть файл от другого пользователя\n" +
             "  FolderTools.exe asuser-open-with \"<SID>\" \"<файл>\" \"<id>\"   Открыть файл указанной программой от другого пользователя\n" +
+            "  FolderTools.exe asuser-broker install|remove|status        Брокер для включённого UAC\n" +
             "  FolderTools.exe asuser-apps list|add \"<путь>\" [метка]|remove <id>   Каталог программ\n" +
             "  FolderTools.exe set-deskedit \"<путь>\"     Запомнить путь к DeskEdit.exe\n" +
             "  FolderTools.exe -v, --version            Показать версию\n";

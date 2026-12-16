@@ -84,6 +84,8 @@ namespace FolderTools.App
                     return AsUserService.Run(command, true);
                 case CommandKind.AsUserExecute:
                     return AsUserService.ExecuteRequest(command.Items.Count > 0 ? command.Items[0] : string.Empty);
+                case CommandKind.AsUserBroker:
+                    return AsUserBroker.Dispatch(command);
                 case CommandKind.AsUserApps:
                     return RunAsUserApps(command);
                 case CommandKind.SetDeskEdit:
@@ -106,7 +108,7 @@ namespace FolderTools.App
         /// Writes to the calling console when there is one, otherwise shows a dialog:
         /// the same command is used both from a shell and from Explorer.
         /// </summary>
-        private static void Report(string message, string? detail = null)
+        public static void Report(string message, string? detail = null)
         {
             string text = string.IsNullOrWhiteSpace(detail) ? message : message + "\n" + detail;
             if (ConsoleSupport.TryAttach())
@@ -702,7 +704,7 @@ namespace FolderTools.App
             MessageBox.Show(message, "FolderTools", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
-        private static void ShowError(string message)
+        public static void ShowError(string message)
         {
             ErrorDialog.Show(null, message, "FolderTools");
         }

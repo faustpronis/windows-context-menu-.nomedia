@@ -112,6 +112,21 @@ namespace FolderTools.App
                 return 0;
             }
 
+            // UAC on means the split token cannot copy a system token even for an administrator.
+            // The scheduled task does it instead, so the verb stays prompt-free once installed.
+            if (AsUserNative.UserAccountControlEnabled && AsUserBroker.IsAvailable())
+            {
+                if (AsUserBroker.Submit(target.Value, program, arguments, workingDirectory, out string brokerError))
+                {
+                    return 0;
+                }
+
+                tokenError = tokenError + "\r\n\r\nБрокер: " + brokerError;
+                ShowError("Не удалось запустить от имени " + AsUserNative.Describe(target)
+                          + ".\r\n\r\n" + tokenError);
+                return 2;
+            }
+
             if (allowElevation && !AsUserNative.IsElevated)
             {
                 // UAC off makes this silent; with UAC on it is the single consent prompt that then
@@ -206,6 +221,14 @@ namespace FolderTools.App
             File.WriteAllText(file, target.Value + "\n" + program + "\n" + arguments + "\n" + workingDirectory,
                 new System.Text.UTF8Encoding(false));
             return file;
+        }
+
+        /// <summary>Used by the broker: no elevation retry, no further relaunch.</summary>
+        public static int ExecuteDirect(SecurityIdentifier target, string program, string arguments,
+            string workingDirectory, out string error)
+        {
+            bool ok = AsUserNative.LaunchWithCopiedToken(target, program, arguments, workingDirectory, out error);
+            return ok ? 0 : 2;
         }
 
         public static int ExecuteRequest(string requestFile)
