@@ -92,8 +92,8 @@ namespace FolderTools.Tests
 
             // nomedia, deskedit and settings on three folder targets plus both folder
             // stores, settings twice on the files side, and copy-paths inline and in a
-            // store for each of the four shell objects.
-            Assert.Equal(25, commands.Count);
+            // store for each of the four shell objects, the shared folder store once.
+            Assert.Equal(24, commands.Count);
             Assert.All(commands, c => Assert.StartsWith("\"" + Exe + "\"", c));
             Assert.All(folderCommands, c => Assert.True(c.EndsWith("\"%V\"") || c.EndsWith("\"%1\""), c));
             Assert.Equal(7, commands.Count - folderCommands.Count);

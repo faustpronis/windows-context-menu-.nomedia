@@ -156,6 +156,7 @@ namespace FolderTools.Core
 
         private static void AddCopyPathVerbs(List<RegistryEntry> entries, string exePath)
         {
+            var emittedTokens = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (CopyPathPlacement placement in CopyPaths)
             {
                 string inlineVerb = ClassesRoot + "\\" + placement.Target + @"\shell\" + MenuKey
@@ -163,7 +164,20 @@ namespace FolderTools.Core
                 string storeVerb = ClassesRoot + "\\" + placement.Store + @"\shell\" + placement.VerbKey;
 
                 AddCopyPathVerb(entries, inlineVerb, exePath, placement.Tokens);
-                AddCopyPathVerb(entries, storeVerb, exePath, placement.Tokens);
+
+                // The folder background and the drive roots share the FolderTools.Menu store,
+                // so a store verb is registered once. A second placement for the same key has
+                // to carry the same token, otherwise the layout disagrees with itself.
+                string previous;
+                if (!emittedTokens.TryGetValue(storeVerb, out previous))
+                {
+                    emittedTokens[storeVerb] = placement.Tokens;
+                    AddCopyPathVerb(entries, storeVerb, exePath, placement.Tokens);
+                }
+                else if (previous != placement.Tokens)
+                {
+                    throw new InvalidOperationException("Conflicting tokens for " + storeVerb);
+                }
             }
         }
 
