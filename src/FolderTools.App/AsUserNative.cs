@@ -259,6 +259,21 @@ namespace FolderTools.App
             }
         }
 
+        /// <summary>A menu entry carries the SID as text; a malformed one must not throw.</summary>
+        public static bool TryReadSid(string sid, out SecurityIdentifier parsed)
+        {
+            parsed = null;
+            try
+            {
+                parsed = new SecurityIdentifier(sid);
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
         public static void SplitQualified(string qualified, out string domain, out string user)
         {
             int separator = qualified.LastIndexOf('\\');
