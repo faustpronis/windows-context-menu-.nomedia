@@ -18,6 +18,9 @@ namespace FolderTools.Core
         SelectFolderCopy,
         SelectFolderMove,
         CopyPaths,
+        AsUser,
+        AsUserExecute,
+        AsUserApps,
         Version,
         Help,
         Unknown
@@ -95,6 +98,23 @@ namespace FolderTools.Core
                         : CommandKind.SelectFolderCopy;
                     return new ParsedCommand(selectKind, first, null,
                         args.Count > 2 ? args.Skip(2).ToList() : Array.Empty<string>());
+                case "asuser-run":
+                case "asuser-open":
+                case "asuser-open-with":
+                    // Registered as "asuser-<action> <sid> <target> [<app-id>]": the files-side
+                    // verbs receive %1, so exactly one object is handed over per invocation.
+                    return new ParsedCommand(CommandKind.AsUser,
+                        args.Count > 1 ? args[1] : null,
+                        verb,
+                        args.Count > 2 ? args.Skip(2).ToList() : Array.Empty<string>());
+                case "asuser-execute":
+                    // Internal: the elevated helper reads a one-shot request file written by
+                    // the non-elevated instance, so quoting never crosses a command line.
+                    return new ParsedCommand(CommandKind.AsUserExecute, null, null,
+                        args.Count > 1 ? args.Skip(1).ToList() : Array.Empty<string>());
+                case "asuser-apps":
+                    return new ParsedCommand(CommandKind.AsUserApps, null, first,
+                        args.Count > 2 ? args.Skip(2).ToList() : Array.Empty<string>());
                 case "copy-paths":
                     return new ParsedCommand(CommandKind.CopyPaths, null, null,
                         args.Count > 1 ? args.Skip(1).ToList() : Array.Empty<string>());
@@ -155,6 +175,9 @@ namespace FolderTools.Core
             "  FolderTools.exe deskedit \"<папка>\"        Открыть desktop.ini в DeskEdit\n" +
                 "  FolderTools.exe selectfoldercopy|selectfoldermove <id> \"<путь>\" Выбрать папку и передать объект\n" +
             "  FolderTools.exe copy-paths \"<путь>\"... Копировать выбранные пути в буфер обмена\n" +
+            "  FolderTools.exe asuser-run|asuser-open \"<SID>\" \"<файл>\"      Запустить или открыть файл от другого пользователя\n" +
+            "  FolderTools.exe asuser-open-with \"<SID>\" \"<файл>\" \"<id>\"   Открыть файл указанной программой от другого пользователя\n" +
+            "  FolderTools.exe asuser-apps list|add \"<путь>\" [метка]|remove <id>   Каталог программ\n" +
             "  FolderTools.exe set-deskedit \"<путь>\"     Запомнить путь к DeskEdit.exe\n" +
             "  FolderTools.exe -v, --version            Показать версию\n";
     }

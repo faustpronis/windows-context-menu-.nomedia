@@ -1,0 +1,184 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Microsoft.Win32;
+using FolderTools.Core;
+
+namespace FolderTools.App
+{
+    /// <summary>
+    /// What the as-user menu is built from: which extensions get "Запустить как…", which programs
+    /// the "Открыть иным пользователем как" cascade offers, and the account list. Both the
+    /// registration and the launcher read this, so a menu entry and the code that answers it can
+    /// never disagree. Kept in HKCU\Software\FolderTools until the settings window grows a page.
+    /// </summary>
+    internal static class AsUserSettings
+    {
+        private const string ConfigKey = @"Software\FolderTools";
+        private const string ExtensionsValue = "AsUserExtensions";
+        private const string AppsValue = "AsUserApps";
+        private const string FingerprintValue = "AsUserFingerprint";
+
+        public static string[] Extensions()
+        {
+            using (RegistryKey? key = Registry.CurrentUser.OpenSubKey(ConfigKey))
+            {
+                string? stored = key?.GetValue(ExtensionsValue) as string;
+                if (!string.IsNullOrWhiteSpace(stored))
+                {
+                    List<string> list = stored!.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)
+                        .Select(item => item.Trim()).Where(item => item.Length > 0).ToList();
+                    if (list.Count > 0)
+                    {
+                        return list.ToArray();
+                    }
+                }
+            }
+
+            return (string[])AsUserMenuLayout.DefaultRunAsExtensions.Clone();
+        }
+
+        public static void SetExtensions(IEnumerable<string> extensions)
+        {
+            string joined = string.Join(";", extensions
+                .Where(item => !string.IsNullOrWhiteSpace(item))
+                .Select(item => item.Trim().TrimStart('.').ToLowerInvariant()));
+            Write(ExtensionsValue, joined);
+        }
+
+        public static List<AssociatedApp> Apps()
+        {
+            var apps = new List<AssociatedApp>(BuiltIn());
+
+            using (RegistryKey? key = Registry.CurrentUser.OpenSubKey(ConfigKey))
+            {
+                string[] stored = key?.GetValue(AppsValue) as string[] ?? Array.Empty<string>();
+                foreach (string line in stored)
+                {
+                    AssociatedApp? app = ParseApp(line);
+                    if (app != null && !apps.Any(existing => existing.Id.Equals(app.Id, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        apps.Add(app);
+                    }
+                }
+            }
+
+            return apps;
+        }
+
+        public static AssociatedApp? Resolve(string id)
+        {
+            return Apps().FirstOrDefault(app => app.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+        }
+
+        public static void AddApp(string executablePath, string? label)
+        {
+            if (!File.Exists(executablePath))
+            {
+                throw new FileNotFoundException("Программа не найдена: " + executablePath);
+            }
+
+            AssociatedApp app = new AssociatedApp(string.IsNullOrWhiteSpace(label)
+                ? Path.GetFileNameWithoutExtension(executablePath) : label!, executablePath);
+            List<string> lines = ReadApps().ToList();
+            lines.RemoveAll(line =>
+            {
+                AssociatedApp? existing = ParseApp(line);
+                return existing != null && existing.Id.Equals(app.Id, StringComparison.OrdinalIgnoreCase);
+            });
+            lines.Add(app.Label + "|" + app.ExecutablePath);
+            Write(AppsValue, lines.ToArray());
+        }
+
+        public static bool RemoveApp(string id)
+        {
+            List<string> lines = ReadApps().ToList();
+            int before = lines.Count;
+            lines.RemoveAll(line =>
+            {
+                AssociatedApp? app = ParseApp(line);
+                return app != null && app.Id.Equals(id, StringComparison.OrdinalIgnoreCase);
+            });
+
+            if (lines.Count == before)
+            {
+                return false;
+            }
+
+            Write(AppsValue, lines.ToArray());
+            return true;
+        }
+
+        public static IReadOnlyList<RegistryEntry> Entries(string exePath)
+        {
+            return AsUserMenuLayout.Build(exePath, UserAccountEnumerator.Collect(), Apps(), Extensions());
+        }
+
+        /// <summary>
+        /// Cheap change detector: a user added in Computer Management has to widen the menu without
+        /// waiting for the next release, so EnsureInstalled compares this and re-registers.
+        /// </summary>
+        public static string Fingerprint(string exePath)
+        {
+            int appCount = Apps().Count;
+            string accounts = string.Join(",", UserAccountEnumerator.Collect().Select(account => account.Sid));
+            string extensions = string.Join(",", Extensions());
+            return accounts + "|" + extensions + "|" + appCount + "|" + exePath;
+        }
+
+        public static bool FingerprintMatches(string exePath)
+        {
+            using (RegistryKey? key = Registry.CurrentUser.OpenSubKey(ConfigKey))
+            {
+                return string.Equals(key?.GetValue(FingerprintValue) as string, Fingerprint(exePath),
+                    StringComparison.Ordinal);
+            }
+        }
+
+        public static void SaveFingerprint(string exePath)
+        {
+            Write(FingerprintValue, Fingerprint(exePath));
+        }
+
+        private static IEnumerable<AssociatedApp> BuiltIn()
+        {
+            string windir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            yield return new AssociatedApp("Блокнот", Path.Combine(windir, "System32", "notepad.exe"));
+            yield return new AssociatedApp("WordPad", Path.Combine(windir, "System32", "write.exe"));
+            yield return new AssociatedApp("Paint", Path.Combine(windir, "System32", "mspaint.exe"));
+            yield return new AssociatedApp("Проводник", Path.Combine(windir, "explorer.exe"));
+            yield return new AssociatedApp("Командная строка", Path.Combine(windir, "System32", "cmd.exe"));
+            yield return new AssociatedApp("PowerShell", Path.Combine(windir, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"));
+        }
+
+        private static IEnumerable<string> ReadApps()
+        {
+            using (RegistryKey? key = Registry.CurrentUser.OpenSubKey(ConfigKey))
+            {
+                return key?.GetValue(AppsValue) as string[] ?? Array.Empty<string>();
+            }
+        }
+
+        private static AssociatedApp? ParseApp(string line)
+        {
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                return null;
+            }
+
+            int separator = line.IndexOf('|');
+            string label = separator > 0 ? line.Substring(0, separator) : Path.GetFileNameWithoutExtension(line);
+            string path = separator > 0 ? line.Substring(separator + 1) : line;
+            return string.IsNullOrWhiteSpace(path) ? null : new AssociatedApp(label, path);
+        }
+
+        private static void Write(string name, object value)
+        {
+            using (RegistryKey key = Registry.CurrentUser.CreateSubKey(ConfigKey))
+            {
+                key.SetValue(name, value);
+            }
+        }
+    }
+}
